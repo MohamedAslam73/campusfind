@@ -48,7 +48,9 @@ export function extractErrorMessage(err) {
   if (err.code === 'ECONNABORTED') return 'Request timed out. Please try again.';
   // Vite dev proxy returns HTTP 500 with an empty string body when backend port 5000 is down
   if (!err.response || (err.response.status >= 500 && !err.response.data?.message)) {
-    return 'Backend server is offline (port 5000). Start the backend server and set MONGODB_URI in server/.env.';
+    return import.meta.env.DEV
+      ? 'Backend server is offline (port 5000). Start the backend server and set MONGODB_URI in server/.env.'
+      : 'Unable to reach the backend API. Please wait a moment (Render free tier may be waking up) or verify VITE_API_URL and CORS settings.';
   }
   return 'Something went wrong. Please try again.';
 }
