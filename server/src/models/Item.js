@@ -132,6 +132,28 @@ const itemSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    hasImage: {
+      type: Boolean,
+      default: false,
+    },
+    confirmationEmailSent: {
+      type: Boolean,
+      default: false,
+    },
+    confirmationEmailStatus: {
+      type: String,
+      enum: ['pending', 'sent', 'failed', 'skipped'],
+      default: 'pending',
+    },
+    confirmationEmailError: {
+      type: String,
+      default: null,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
@@ -139,8 +161,9 @@ const itemSchema = new mongoose.Schema(
   }
 );
 
-// Indexes for fast filtering, searching, and sorting on Browse Items page
+// Indexes for fast filtering, searching, sorting, and duplicate-retry prevention
 itemSchema.index({ type: 1, category: 1, status: 1, createdAt: -1 });
+itemSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 itemSchema.index({
   itemName: 'text',
   description: 'text',

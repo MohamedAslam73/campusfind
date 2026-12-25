@@ -2075,3 +2075,210 @@ p {
     justify-content: center;
   }
 }
+
+/* ==========================================================================
+   Image Upload, Excel Export Bar & Admin Image Preview Modal
+   ========================================================================== */
+.image-upload-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 1.5rem 1rem;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color var(--transition), background var(--transition), color var(--transition);
+}
+
+.image-upload-box:hover {
+  border-color: var(--kct-blue);
+  background: var(--bg-blue-tint);
+  color: var(--kct-blue);
+}
+
+.image-upload-box span {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.image-upload-box small {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.image-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+}
+
+.image-preview-img {
+  width: 88px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.image-preview-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.image-preview-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--kct-navy);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-preview-size {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin: 0.15rem 0 0.6rem;
+}
+
+.image-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.export-bar {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.export-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.export-bar-icon {
+  color: var(--kct-teal-dark);
+  flex-shrink: 0;
+}
+
+.export-bar-info strong {
+  display: block;
+  font-size: 0.95rem;
+  color: var(--kct-navy);
+}
+
+.export-bar-info p {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.export-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.no-image-text {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.detail-image-box {
+  margin-bottom: 1.2rem;
+}
+
+.no-image-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.no-image-lg {
+  width: 100%;
+  justify-content: center;
+  padding: 2.5rem 1rem;
+}
+
+.detail-image-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-soft);
+  cursor: pointer;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.detail-image-btn:hover {
+  border-color: var(--kct-blue);
+  box-shadow: var(--shadow-sm);
+}
+
+.detail-image-btn span {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--kct-blue);
+}
+
+.detail-image-thumb {
+  max-width: 240px;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.modal-image-lg {
+  width: min(780px, 100%);
+}
+
+.image-modal-title {
+  font-size: 1.15rem;
+  margin-bottom: 1rem;
+  padding-right: 2.2rem;
+}
+
+.image-modal-frame {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.75rem;
+  display: flex;
+  justify-content: center;
+}
+
+.image-modal-full {
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}

@@ -11,6 +11,8 @@ import {
   Handshake,
   AlertCircle,
   RefreshCw,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import {
   fetchItems,
@@ -24,6 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import StatCard from '../components/StatCard';
 import ItemCard from '../components/ItemCard';
 import ItemDetailModal from '../components/ItemDetailModal';
+import ImagePreviewModal from '../components/ImagePreviewModal';
 import ConfirmModal from '../components/ConfirmModal';
 import Loader from '../components/Loader';
 import EmptyState from '../components/EmptyState';
@@ -41,6 +44,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedItem, setSelectedItem] = useState(null);
+  const [previewImageItem, setPreviewImageItem] = useState(null);
   const [itemToDelete, setItemToDelete] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -49,18 +53,21 @@ export default function HomePage() {
     setLoading(true);
     setError('');
     try {
-      const [statsRes, itemsRes] = await Promise.all([
-        fetchItemStats(),
-        fetchItems({ sort: 'latest', limit: 6 }),
-      ]);
+      const statsRes = await fetchItemStats();
       setStats(statsRes.data);
-      setRecentItems(itemsRes.data);
+
+      if (isAdmin) {
+        const itemsRes = await fetchItems({ sort: 'latest', limit: 6 });
+        setRecentItems(itemsRes.data);
+      } else {
+        setRecentItems([]);
+      }
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     loadDashboard();
@@ -88,6 +95,7 @@ export default function HomePage() {
       const res = await deleteItem(itemToDelete._id);
       showToast(res.message, 'success');
       if (selectedItem?._id === itemToDelete._id) setSelectedItem(null);
+      if (previewImageItem?._id === itemToDelete._id) setPreviewImageItem(null);
       setItemToDelete(null);
       await loadDashboard();
     } catch (err) {
@@ -168,30 +176,36 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Recently Reported Items from Database */}
+      {/* Admin-only Recent Reports OR Student Privacy Notice */}
       <section className="section">
         <div className="container">
           <div className="section-header">
             <div>
-              <span className="section-eyebrow">Live Campus Feed</span>
-              <h2 className="section-title">Recently Reported Items</h2>
+              <span className="section-eyebrow">
+                {isAdmin ? 'Admin Live Feed' : 'Student Privacy Protected'}
+              </span>
+              <h2 className="section-title">
+                {isAdmin ? 'Recently Reported Items' : 'Private Report Review'}
+              </h2>
               <p className="section-subtitle">
-                Latest lost and found submissions fetched directly from the CampusFind database.
+                {isAdmin
+                  ? 'Latest lost and found submissions fetched directly from the CampusFind database.'
+                  : 'Submitted reports and student contact details are visible only to authenticated KCT admins.'}
               </p>
             </div>
-            <Link to="/browse" className="btn btn-secondary">
-              View All Items
+            <Link to={isAdmin ? '/admin' : '/admin/login'} className="btn btn-secondary">
+              {isAdmin ? 'Open Admin Dashboard' : 'Admin Login'}
               <ArrowRight size={16} />
             </Link>
           </div>
 
           {loading ? (
-            <Loader label="Fetching latest campus reports..." />
+            <Loader label="Loading campus statistics..." />
           ) : error ? (
             <div className="error-banner" role="alert">
               <AlertCircle size={20} />
               <div>
-                <strong>Could not load reports</strong>
+                <strong>Could not load campus statistics</strong>
                 <p>{error}</p>
               </div>
               <button type="button" className="btn btn-secondary btn-sm" onClick={loadDashboard}>
@@ -199,10 +213,30 @@ export default function HomePage() {
                 Retry
               </button>
             </div>
+          ) : !isAdmin ? (
+            <EmptyState
+              icon={Lock}
+              title="Student Reports Are Private"
+              description="To protect student privacy, individual reports, names, phone numbers, and email addresses are never shown publicly. Submit your report above and our admin team will review it."
+              action={
+                <div className="empty-btn-row">
+                  <Link to="/report-lost" className="btn btn-lost">
+                    Report Lost Item
+                  </Link>
+                  <Link to="/report-found" className="btn btn-found">
+                    Report Found Item
+                  </Link>
+                  <Link to="/admin/login" className="btn btn-secondary">
+                    <ShieldCheck size={16} />
+                    Admin Login
+                  </Link>
+                </div>
+              }
+            />
           ) : recentItems.length === 0 ? (
             <EmptyState
               title="No reports yet"
-              description="Be the first KCT student to report a lost or found item on CampusFind."
+              description="No lost or found items have been submitted yet."
               action={
                 <div className="empty-btn-row">
                   <Link to="/report-lost" className="btn btn-lost">
@@ -222,8 +256,8 @@ export default function HomePage() {
                   item={item}
                   onView={setSelectedItem}
                   showActions={isAdmin}
-                  onToggleStatus={isAdmin ? handleToggleStatus : undefined}
-                  onDelete={isAdmin ? setItemToDelete : undefined}
+                  onToggleStatus={handleToggleStatus}
+                  onDelete={setItemToDelete}
                   updatingId={updatingId}
                 />
               ))}
@@ -239,7 +273,7 @@ export default function HomePage() {
             <span className="section-eyebrow">Simple 3-Step Process</span>
             <h2 className="section-title">How CampusFind Works</h2>
             <p className="section-subtitle">
-              Replacing scattered WhatsApp messages with one structured portal for KCT.
+              Replacing scattered WhatsApp messages with one secure, centralized portal for KCT.
             </p>
           </div>
 
@@ -252,7 +286,7 @@ export default function HomePage() {
               <h3>Submit a Report</h3>
               <p>
                 Post details about a lost or found item including category, campus location, date,
-                and your contact info.
+                optional photo, and your contact info.
               </p>
             </div>
 
@@ -261,10 +295,10 @@ export default function HomePage() {
               <div className="step-icon">
                 <Search size={24} />
               </div>
-              <h3>Search &amp; Filter</h3>
+              <h3>Instant Confirmation</h3>
               <p>
-                Quickly search by item name and filter reports by Lost/Found, category, or status
-                to spot matching items.
+                Receive an automatic email confirmation with your Report ID while your submission
+                is reviewed privately by the admin team.
               </p>
             </div>
 
@@ -273,10 +307,10 @@ export default function HomePage() {
               <div className="step-icon">
                 <Handshake size={24} />
               </div>
-              <h3>Connect &amp; Return</h3>
+              <h3>Verify &amp; Return</h3>
               <p>
-                Reach out using the listed contact details and mark the report as Returned once
-                the item is back safely.
+                The KCT CampusFind admin team matches reports, contacts the student, and marks the
+                report as Returned once recovered.
               </p>
             </div>
           </div>
@@ -289,7 +323,13 @@ export default function HomePage() {
         showAdminActions={isAdmin}
         onToggleStatus={isAdmin ? handleToggleStatus : undefined}
         onDelete={isAdmin ? setItemToDelete : undefined}
+        onOpenImagePreview={(item) => setPreviewImageItem(item)}
         updatingId={updatingId}
+      />
+
+      <ImagePreviewModal
+        item={previewImageItem}
+        onClose={() => setPreviewImageItem(null)}
       />
 
       <ConfirmModal

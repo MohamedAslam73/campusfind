@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Send, Save, AlertCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Send, Save, AlertCircle, ImagePlus, Trash2, RefreshCw } from 'lucide-react';
 import {
   ITEM_CATEGORIES,
   KCT_DEPARTMENTS,
@@ -11,6 +11,10 @@ import {
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE_REGEX = /^[+]?[\d\s\-()]{10,15}$/;
 const ROLL_NO_REGEX = /^[A-Z0-9\-/]{4,20}$/i;
+
+const MAX_IMAGE_BYTES = 400 * 1024; // 400 KB
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+const ALLOWED_IMAGE_EXTS = /\.(jpg|jpeg|png)$/i;
 
 function validateClientForm(values) {
   const errors = {};
@@ -85,6 +89,8 @@ export default function ItemForm({
   onSubmit,
   onCancel,
 }) {
+  const fileInputRef = useRef(null);
+
   const buildState = (source) => ({
     itemName: source?.itemName || '',
     type: source?.type || defaultType,
@@ -103,6 +109,8 @@ export default function ItemForm({
 
   const [values, setValues] = useState(() => buildState(initialValues));
   const [errors, setErrors] = useState({});
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('');
 
   useEffect(() => {
     if (initialValues) {
@@ -119,6 +127,14 @@ export default function ItemForm({
     }
   }, [serverErrors]);
 
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+    };
+  }, [imagePreviewUrl]);
+
   const handleChange = (e) => {
     const { name, value } = e.target;
     setValues((prev) => ({
@@ -130,11 +146,51 @@ export default function ItemForm({
     }
   };
 
+  const clearImage = () => {
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(null);
+    setImagePreviewUrl('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (errors.image) {
+      setErrors((prev) => ({ ...prev, image: undefined }));
+    }
+  };
+
+  const handleImageChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validType =
+      ALLOWED_IMAGE_TYPES.includes(file.type) && ALLOWED_IMAGE_EXTS.test(file.name);
+    if (!validType) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setErrors((prev) => ({
+        ...prev,
+        image: 'Unsupported format. Please select a JPG, JPEG, or PNG image.',
+      }));
+      return;
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setErrors((prev) => ({
+        ...prev,
+        image: `Image is ${(file.size / 1024).toFixed(1)} KB. Maximum allowed size is 400 KB.`,
+      }));
+      return;
+    }
+
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+    setErrors((prev) => ({ ...prev, image: undefined }));
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     const validationErrors = validateClientForm(values);
     if (Object.keys(validationErrors).length > 0) {
-      setErrors(validationErrors);
+      setErrors((prev) => ({ ...prev, ...validationErrors }));
       return;
     }
 
@@ -155,9 +211,11 @@ export default function ItemForm({
 
     if (mode === 'edit') {
       payload.status = values.status;
+      onSubmit(payload);
+      return;
     }
 
-    onSubmit(payload);
+    onSubmit(payload, imageFile);
   };
 
   const isLost = values.type === 'Lost';
@@ -303,6 +361,66 @@ export default function ItemForm({
           )}
         </div>
       </div>
+
+      {mode === 'create' && (
+        <div className="form-group">
+          <label htmlFor="item-image">Item Image (Optional — JPG, JPEG, PNG • Max 400 KB)</label>
+          <input
+            ref={fileInputRef}
+            id="item-image"
+            name="image"
+            type="file"
+            accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+            onChange={handleImageChange}
+            className="sr-only"
+          />
+
+          {!imagePreviewUrl ? (
+            <label
+              htmlFor="item-image"
+              className={`image-upload-box ${errors.image ? 'input-error' : ''}`}
+            >
+              <ImagePlus size={22} />
+              <span>Click to upload an item photo (optional)</span>
+              <small>JPG, JPEG, or PNG up to 400 KB</small>
+            </label>
+          ) : (
+            <div className="image-preview-card">
+              <img src={imagePreviewUrl} alt="Selected item preview" className="image-preview-img" />
+              <div className="image-preview-meta">
+                <p className="image-preview-name">{imageFile?.name}</p>
+                <p className="image-preview-size">
+                  {imageFile ? `${(imageFile.size / 1024).toFixed(1)} KB` : ''}
+                </p>
+                <div className="image-preview-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <RefreshCw size={14} />
+                    Replace
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm"
+                    onClick={clearImage}
+                  >
+                    <Trash2 size={14} />
+                    Remove
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {errors.image && (
+            <span className="field-error">
+              <AlertCircle size={13} /> {errors.image}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="form-section-heading form-section-divider">
         Student &amp; Contact Details

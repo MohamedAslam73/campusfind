@@ -16,12 +16,15 @@ import {
   Plus,
   AlertCircle,
   RefreshCw,
+  FileSpreadsheet,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   fetchItems,
   fetchItemStats,
   updateItemStatus,
   deleteItem,
+  exportReportsExcel,
   extractErrorMessage,
 } from '../api/itemApi';
 import { ITEM_CATEGORIES, formatDate } from '../constants/categories';
@@ -29,6 +32,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import StatCard from '../components/StatCard';
 import ItemDetailModal from '../components/ItemDetailModal';
+import ImagePreviewModal from '../components/ImagePreviewModal';
 import ConfirmModal from '../components/ConfirmModal';
 import Loader from '../components/Loader';
 import EmptyState from '../components/EmptyState';
@@ -57,9 +61,11 @@ export default function AdminDashboardPage() {
   const [sortOrder, setSortOrder] = useState('latest');
 
   const [selectedItem, setSelectedItem] = useState(null);
+  const [previewImageItem, setPreviewImageItem] = useState(null);
   const [itemToDelete, setItemToDelete] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [exportingType, setExportingType] = useState('');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -108,6 +114,22 @@ export default function AdminDashboardPage() {
     return <Navigate to="/admin/login" replace />;
   }
 
+  const handleExport = async (type) => {
+    setExportingType(type);
+    try {
+      const filename = await exportReportsExcel(type);
+      showToast(`Downloaded ${filename}`, 'success');
+    } catch (err) {
+      if (err.response?.status === 401) {
+        logout();
+        navigate('/admin/login');
+      }
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setExportingType('');
+    }
+  };
+
   const handleToggleStatus = async (item) => {
     const nextStatus = item.status === 'Returned' ? 'Open' : 'Returned';
     setUpdatingId(item._id);
@@ -134,6 +156,7 @@ export default function AdminDashboardPage() {
       const res = await deleteItem(itemToDelete._id);
       showToast(res.message, 'success');
       if (selectedItem?._id === itemToDelete._id) setSelectedItem(null);
+      if (previewImageItem?._id === itemToDelete._id) setPreviewImageItem(null);
       setItemToDelete(null);
       await loadData();
     } catch (err) {
@@ -177,8 +200,8 @@ export default function AdminDashboardPage() {
             </div>
             <h1 className="page-title">CampusFind Dashboard</h1>
             <p className="page-subtitle">
-              Signed in as <strong>{admin?.email}</strong> — review, edit, mark returned, or
-              delete KCT lost &amp; found reports.
+              Signed in as <strong>{admin?.email}</strong> — review, export, edit, mark returned,
+              or delete KCT lost &amp; found reports.
             </p>
           </div>
           <div className="page-header-actions">
@@ -221,6 +244,46 @@ export default function AdminDashboardPage() {
             variant="rose"
           />
         </div>
+
+        {/* Excel Export Bar */}
+        <section className="export-bar" aria-label="Export reports to Excel">
+          <div className="export-bar-info">
+            <FileSpreadsheet size={20} className="export-bar-icon" />
+            <div>
+              <strong>Export Reports to Excel (.xlsx)</strong>
+              <p>Download formatted spreadsheets of CampusFind reports.</p>
+            </div>
+          </div>
+          <div className="export-bar-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={Boolean(exportingType)}
+              onClick={() => handleExport('all')}
+            >
+              <FileSpreadsheet size={15} />
+              {exportingType === 'all' ? 'Exporting...' : 'Export All Reports'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={Boolean(exportingType)}
+              onClick={() => handleExport('Lost')}
+            >
+              <FileSpreadsheet size={15} />
+              {exportingType === 'Lost' ? 'Exporting...' : 'Export Lost Reports'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={Boolean(exportingType)}
+              onClick={() => handleExport('Found')}
+            >
+              <FileSpreadsheet size={15} />
+              {exportingType === 'Found' ? 'Exporting...' : 'Export Found Reports'}
+            </button>
+          </div>
+        </section>
 
         <section className="filter-bar" aria-label="Filter admin reports">
           <div className="search-field">
@@ -312,6 +375,7 @@ export default function AdminDashboardPage() {
                   <th>Location &amp; Date</th>
                   <th>Student Details</th>
                   <th>Contact</th>
+                  <th>Image</th>
                   <th className="th-actions">Actions</th>
                 </tr>
               </thead>
@@ -371,6 +435,20 @@ export default function AdminDashboardPage() {
                         </div>
                       </td>
                       <td>
+                        {item.hasImage ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => setPreviewImageItem(item)}
+                          >
+                            <ImageIcon size={14} />
+                            View Image
+                          </button>
+                        ) : (
+                          <span className="no-image-text">No Image Available</span>
+                        )}
+                      </td>
+                      <td>
                         <div className="table-actions">
                           <button
                             type="button"
@@ -420,7 +498,13 @@ export default function AdminDashboardPage() {
         onClose={() => setSelectedItem(null)}
         onToggleStatus={handleToggleStatus}
         onDelete={setItemToDelete}
+        onOpenImagePreview={(item) => setPreviewImageItem(item)}
         updatingId={updatingId}
+      />
+
+      <ImagePreviewModal
+        item={previewImageItem}
+        onClose={() => setPreviewImageItem(null)}
       />
 
       <ConfirmModal

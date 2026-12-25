@@ -1,8 +1,11 @@
 const { Item, CATEGORIES, ITEM_TYPES, ITEM_STATUSES } = require('../models/Item');
+const ItemImage = require('../models/ItemImage');
 const { validateItemPayload, escapeRegex } = require('../validators/itemValidator');
+const { sendReportConfirmationEmail } = require('../utils/emailService');
+const { buildReportsWorkbookBuffer, getExportFilename } = require('../utils/excelExport');
 
 /**
- * GET /api/items
+ * GET /api/items (Admin only)
  * Supports query params: search, type, category, status, sort (latest | oldest), limit
  */
 async function getAllItems(req, res, next) {
@@ -55,8 +58,7 @@ async function getAllItems(req, res, next) {
 }
 
 /**
- * GET /api/items/stats
- * Aggregates dashboard counts directly from MongoDB.
+ * GET /api/items/stats (Public — aggregate counts only, zero student PII)
  */
 async function getItemStats(req, res, next) {
   try {
@@ -107,8 +109,44 @@ async function getItemStats(req, res, next) {
 }
 
 /**
- * GET /api/items/:id
- * Retrieves a single item report by ID.
+ * GET /api/items/export?type=all|Lost|Found (Admin only)
+ * Exports matching reports as a formatted Excel (.xlsx) spreadsheet.
+ */
+async function exportReports(req, res, next) {
+  try {
+    const rawType = typeof req.query.type === 'string' ? req.query.type.trim() : 'all';
+    const filter = {};
+    let exportType = 'all';
+
+    if (rawType === 'Lost' || rawType === 'Found') {
+      filter.type = rawType;
+      exportType = rawType;
+    } else if (rawType && rawType.toLowerCase() !== 'all') {
+      return res.status(400).json({
+        success: false,
+        message: 'Export type must be "all", "Lost", or "Found".',
+      });
+    }
+
+    const items = await Item.find(filter).sort({ createdAt: -1 }).lean();
+    const buffer = await buildReportsWorkbookBuffer(items, exportType);
+    const filename = getExportFilename(exportType);
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length);
+
+    return res.status(200).send(buffer);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * GET /api/items/:id (Admin only)
  */
 async function getItemById(req, res, next) {
   try {
@@ -130,11 +168,58 @@ async function getItemById(req, res, next) {
 }
 
 /**
- * POST /api/items
- * Creates a new Lost or Found item report.
+ * GET /api/items/:id/image (Admin only)
+ * Streams the uploaded report image from MongoDB ItemImage collection.
+ */
+async function getItemImage(req, res, next) {
+  try {
+    const image = await ItemImage.findOne({ itemId: req.params.id }).lean();
+    if (!image) {
+      return res.status(404).json({
+        success: false,
+        message: 'No image available for this report.',
+      });
+    }
+
+    const dataBuffer = Buffer.isBuffer(image.data) ? image.data : Buffer.from(image.data.buffer);
+    res.setHeader('Content-Type', image.contentType);
+    res.setHeader('Content-Length', dataBuffer.length);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.status(200).send(dataBuffer);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/items (Public — accepts JSON or multipart/form-data with optional image)
+ * Saves report to MongoDB first, stores optional image, then attempts single confirmation email.
  */
 async function createItem(req, res, next) {
   try {
+    const idempotencyKey =
+      (typeof req.body?.idempotencyKey === 'string' && req.body.idempotencyKey.trim()) ||
+      (typeof req.headers['x-idempotency-key'] === 'string' &&
+        req.headers['x-idempotency-key'].trim()) ||
+      undefined;
+
+    if (idempotencyKey) {
+      const existing = await Item.findOne({ idempotencyKey }).lean();
+      if (existing) {
+        return res.status(200).json({
+          success: true,
+          message: `${existing.type} item report already submitted.`,
+          data: existing,
+          emailDelivery: {
+            sent: Boolean(existing.confirmationEmailSent),
+            status: existing.confirmationEmailStatus || 'sent',
+            duplicatePrevented: true,
+            message: 'Confirmation email already processed for this report.',
+          },
+        });
+      }
+    }
+
     const { errors, sanitizedData } = validateItemPayload(req.body, { isUpdate: false });
     if (Object.keys(errors).length > 0) {
       return res.status(400).json({
@@ -144,16 +229,38 @@ async function createItem(req, res, next) {
       });
     }
 
-    // New reports always begin as Open
     sanitizedData.status = 'Open';
     sanitizedData.returnedAt = null;
+    sanitizedData.hasImage = Boolean(req.file);
+    if (idempotencyKey) {
+      sanitizedData.idempotencyKey = idempotencyKey;
+    }
 
     const item = await Item.create(sanitizedData);
+
+    if (req.file) {
+      try {
+        await ItemImage.create({
+          itemId: item._id,
+          data: req.file.buffer,
+          contentType: req.file.mimetype,
+          originalName: req.file.originalname,
+          size: req.file.size,
+        });
+      } catch (imgErr) {
+        await Item.findByIdAndUpdate(item._id, { $set: { hasImage: false } });
+        throw imgErr;
+      }
+    }
+
+    const emailDelivery = await sendReportConfirmationEmail(item);
+    const savedItem = await Item.findById(item._id).lean();
 
     return res.status(201).json({
       success: true,
       message: `${item.type} item report submitted successfully.`,
-      data: item,
+      data: savedItem || item,
+      emailDelivery,
     });
   } catch (err) {
     return next(err);
@@ -161,8 +268,7 @@ async function createItem(req, res, next) {
 }
 
 /**
- * PUT /api/items/:id
- * Updates an existing item report.
+ * PUT /api/items/:id (Admin only)
  */
 async function updateItem(req, res, next) {
   try {
@@ -206,8 +312,7 @@ async function updateItem(req, res, next) {
 }
 
 /**
- * PATCH /api/items/:id/status
- * Dedicated endpoint to mark an item as Returned or reopen it as Open.
+ * PATCH /api/items/:id/status (Admin only)
  */
 async function updateItemStatus(req, res, next) {
   try {
@@ -251,8 +356,7 @@ async function updateItemStatus(req, res, next) {
 }
 
 /**
- * DELETE /api/items/:id
- * Deletes an item report permanently.
+ * DELETE /api/items/:id (Admin only)
  */
 async function deleteItem(req, res, next) {
   try {
@@ -263,6 +367,8 @@ async function deleteItem(req, res, next) {
         message: 'Item report not found.',
       });
     }
+
+    await ItemImage.deleteOne({ itemId: deleted._id });
 
     return res.status(200).json({
       success: true,
@@ -277,7 +383,9 @@ async function deleteItem(req, res, next) {
 module.exports = {
   getAllItems,
   getItemStats,
+  exportReports,
   getItemById,
+  getItemImage,
   createItem,
   updateItem,
   updateItemStatus,

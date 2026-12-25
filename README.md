@@ -21,7 +21,13 @@ Across KCT's campus — library, academic blocks, canteens, labs, and parking ar
 - **Protected Admin Portal** (`/admin/login` & `/admin`):
   - **MongoDB-backed Admin authentication** using **bcrypt** password hashing and signed **JWT** tokens (`8h` expiry).
   - Live KPI cards (`Total`, `Open`, `Returned`, `Lost / Found`).
+  - **Export to Excel (`.xlsx`)**: Export All Reports, Export Lost Reports, or Export Found Reports as formatted spreadsheets with bold headers and 12 columns.
+  - **Admin Image Viewer**: View uploaded report images (with enlarged preview modal) or `"No Image Available"` when none was attached.
   - Management table with search/filters, **View Details**, **Return / Reopen**, **Edit** (`/edit/:id`), and **Delete** (with confirmation modal).
+- **Automatic Email Confirmation & Optional Image Upload**:
+  - Students receive an automatic HTML confirmation email (`CampusFind – Report Submission Confirmation`) via **Resend** after their report is saved in MongoDB (non-blocking if email delivery fails; duplicate emails prevented).
+  - Students can optionally attach a **JPG, JPEG, or PNG** image (max **400 KB**) with live preview, replace, and remove controls.
+- **Student Privacy Model**: Individual reports, uploaded images, and student contact details (name, phone, email) are accessible **only** to authenticated admins.
 - **UX & Error Handling**: Loading states, empty states, toast notifications, centralized Express error handling, CORS protection, and zero hardcoded mock data replacing the database.
 
 ---
@@ -125,6 +131,8 @@ Variables:
 | `JWT_SECRET` | Secret key used to sign admin JWT tokens |
 | `ADMIN_EMAIL` | Admin account email bootstrapped into MongoDB |
 | `ADMIN_PASSWORD` | Admin password (hashed with **bcrypt** before saving to MongoDB) |
+| `RESEND_API_KEY` | Resend API key for automatic report confirmation emails *(optional; reports still save if unset)* |
+| `EMAIL_FROM` | Sender address for confirmation emails (e.g. `CampusFind KCT <onboarding@resend.dev>`) |
 | `NODE_ENV` | `development` or `production` |
 
 > Never commit `server/.env` or credentials to GitHub (already excluded by `.gitignore`).
@@ -169,10 +177,12 @@ Open `http://127.0.0.1:5173` (or `http://localhost:5173`).
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Public | Server & MongoDB connection health check |
-| `GET` | `/api/items` | Public | List items (`search`, `type`, `category`, `status`, `sort`, `limit`) |
+| `GET` | `/api/items` | Admin (JWT) | List items (`search`, `type`, `category`, `status`, `sort`, `limit`) |
+| `GET` | `/api/items/export` | Admin (JWT) | Export reports as `.xlsx` (`type=all`, `Lost`, or `Found`) |
 | `GET` | `/api/items/stats` | Public | Aggregated counts (`totalReports`, `lostItems`, `foundItems`, `returnedItems`, `openItems`) |
-| `GET` | `/api/items/:id` | Public | Retrieve a single item report by ObjectId |
-| `POST` | `/api/items` | Public | Create a new Lost or Found report |
+| `GET` | `/api/items/:id` | Admin (JWT) | Retrieve a single item report by ObjectId |
+| `GET` | `/api/items/:id/image` | Admin (JWT) | Stream uploaded item image |
+| `POST` | `/api/items` | Public | Create a new Lost or Found report (JSON or `multipart/form-data` with optional image) |
 | `POST` | `/api/admin/login` | Public | Verify bcrypt password against MongoDB & return JWT |
 | `GET` | `/api/admin/me` | Admin (JWT) | Verify active admin JWT session |
 | `PUT` | `/api/items/:id` | Admin (JWT) | Update an existing item report |

@@ -2,10 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const ExcelJS = require('exceljs');
 const createApp = require('../src/app');
 const { validateMongoUri } = require('../src/config/db');
 const Admin = require('../src/models/Admin');
 const { signAdminToken, getJwtSecret } = require('../src/middleware/adminAuth');
+const { buildReportsWorkbookBuffer, getExportFilename } = require('../src/utils/excelExport');
+const { EMAIL_SUBJECT, buildConfirmationEmailHtml } = require('../src/utils/emailService');
+const { hasValidImageMagicBytes } = require('../src/middleware/uploadImage');
 const {
   validateItemPayload,
   isValidEmail,
@@ -269,4 +273,109 @@ test('Protected admin routes reject unauthenticated requests with 401', async ()
 
   const delRes = await fetch(`${baseUrl}/api/items/${sampleId}`, { method: 'DELETE' });
   assert.equal(delRes.status, 401);
+
+  const listRes = await fetch(`${baseUrl}/api/items`);
+  assert.equal(listRes.status, 401);
+
+  const getOneRes = await fetch(`${baseUrl}/api/items/${sampleId}`);
+  assert.equal(getOneRes.status, 401);
+
+  const exportRes = await fetch(`${baseUrl}/api/items/export?type=all`);
+  assert.equal(exportRes.status, 401);
+
+  const imgRes = await fetch(`${baseUrl}/api/items/${sampleId}/image`);
+  assert.equal(imgRes.status, 401);
+});
+
+test('Excel export generates valid .xlsx buffer with exact 12 bold headers and rows', async () => {
+  const sampleItems = [
+    {
+      _id: '507f1f77bcf86cd799439011',
+      studentName: 'Arjun Kumar',
+      phone: '9876543210',
+      email: 'arjun@kct.ac.in',
+      type: 'Lost',
+      itemName: 'Blue Wallet',
+      category: 'Wallet',
+      description: 'Leather wallet lost near library',
+      location: 'Central Library',
+      date: new Date('2026-12-20'),
+      createdAt: new Date('2026-12-21'),
+      status: 'Open',
+    },
+  ];
+
+  assert.equal(getExportFilename('all'), 'CampusFind_All_Reports.xlsx');
+  assert.equal(getExportFilename('Lost'), 'CampusFind_Lost_Reports.xlsx');
+  assert.equal(getExportFilename('Found'), 'CampusFind_Found_Reports.xlsx');
+
+  const buffer = await buildReportsWorkbookBuffer(sampleItems, 'Lost');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+
+  const ws = wb.getWorksheet('Lost Reports');
+  assert.ok(ws);
+  const headers = ws.getRow(1).values.slice(1);
+  assert.deepEqual(headers, [
+    'Report ID',
+    'Student Name',
+    'Contact Number',
+    'Email ID',
+    'Report Type (Lost/Found)',
+    'Item Name',
+    'Category',
+    'Description',
+    'Location',
+    'Date Lost / Date Found',
+    'Submission Date',
+    'Report Status',
+  ]);
+  assert.equal(ws.getRow(1).getCell(1).font.bold, true);
+  assert.equal(ws.getRow(2).getCell(2).value, 'Arjun Kumar');
+  assert.equal(ws.getRow(2).getCell(6).value, 'Blue Wallet');
+});
+
+test('Confirmation email HTML includes required fields, message, signature, and escapes HTML', () => {
+  assert.equal(EMAIL_SUBJECT, 'CampusFind – Report Submission Confirmation');
+  const html = buildConfirmationEmailHtml({
+    _id: '507f1f77bcf86cd799439011',
+    studentName: 'Arjun <script>alert(1)</script>',
+    itemName: 'HP Charger',
+    type: 'Lost',
+    createdAt: new Date('2026-12-25T10:00:00Z'),
+  });
+
+  assert.ok(html.includes('507f1f77bcf86cd799439011'));
+  assert.ok(html.includes('HP Charger'));
+  assert.ok(html.includes('Pending'));
+  assert.ok(html.includes('Kumaraguru College of Technology'));
+  assert.ok(html.includes('CampusFind Team'));
+  assert.ok(!html.includes('<script>alert(1)</script>'));
+});
+
+test('Image upload middleware rejects >400KB, unsupported formats, and spoofed magic bytes', async () => {
+  assert.equal(hasValidImageMagicBytes(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), true);
+  assert.equal(hasValidImageMagicBytes(Buffer.from([0x89, 0x50, 0x4e, 0x47])), true);
+  assert.equal(hasValidImageMagicBytes(Buffer.from('not an image')), false);
+
+  // Oversized (>400 KB) PNG
+  const bigForm = new FormData();
+  const bigPng = new Blob([Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(410 * 1024)])], {
+    type: 'image/png',
+  });
+  bigForm.append('image', bigPng, 'large.png');
+  const bigRes = await fetch(`${baseUrl}/api/items`, { method: 'POST', body: bigForm });
+  assert.equal(bigRes.status, 400);
+
+  // Unsupported format (.gif)
+  const gifForm = new FormData();
+  gifForm.append('image', new Blob([Buffer.from('GIF89a')], { type: 'image/gif' }), 'anim.gif');
+  const gifRes = await fetch(`${baseUrl}/api/items`, { method: 'POST', body: gifForm });
+  assert.equal(gifRes.status, 400);
+
+  // Spoofed .png with invalid magic bytes
+  const spoofForm = new FormData();
+  spoofForm.append('image', new Blob([Buffer.from('fake-png-content')], { type: 'image/png' }), 'fake.png');
+  const spoofRes = await fetch(`${baseUrl}/api/items`, { method: 'POST', body: spoofForm });
+  assert.equal(spoofRes.status, 400);
 });

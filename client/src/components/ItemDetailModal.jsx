@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   X,
@@ -14,8 +15,10 @@ import {
   RotateCcw,
   Pencil,
   Trash2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { formatDate } from '../constants/categories';
+import { fetchItemImageBlobUrl } from '../api/itemApi';
 
 export default function ItemDetailModal({
   item,
@@ -24,7 +27,36 @@ export default function ItemDetailModal({
   onDelete,
   updatingId = null,
   showAdminActions = true,
+  onOpenImagePreview,
 }) {
+  const [imageUrl, setImageUrl] = useState('');
+  const [loadingImage, setLoadingImage] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl = '';
+
+    async function loadImage() {
+      setImageUrl('');
+      if (!item?.hasImage) return;
+      setLoadingImage(true);
+      try {
+        createdUrl = await fetchItemImageBlobUrl(item._id);
+        if (active) setImageUrl(createdUrl);
+      } catch {
+        if (active) setImageUrl('');
+      } finally {
+        if (active) setLoadingImage(false);
+      }
+    }
+
+    loadImage();
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [item]);
+
   if (!item) return null;
 
   const isLost = item.type === 'Lost';
@@ -61,6 +93,33 @@ export default function ItemDetailModal({
         </h2>
 
         <p className="detail-desc">{item.description}</p>
+
+        <div className="detail-section-label">Uploaded Image</div>
+        <div className="detail-image-box">
+          {!item.hasImage ? (
+            <div className="no-image-placeholder">
+              <ImageIcon size={18} />
+              <span>No Image Available</span>
+            </div>
+          ) : loadingImage ? (
+            <p className="field-hint">Loading image...</p>
+          ) : imageUrl ? (
+            <button
+              type="button"
+              className="detail-image-btn"
+              onClick={() => onOpenImagePreview?.(item)}
+              title="Click to enlarge image"
+            >
+              <img src={imageUrl} alt={item.itemName} className="detail-image-thumb" />
+              <span>Click image to enlarge</span>
+            </button>
+          ) : (
+            <div className="no-image-placeholder">
+              <ImageIcon size={18} />
+              <span>No Image Available</span>
+            </div>
+          )}
+        </div>
 
         <div className="detail-section-label">Item Information</div>
         <div className="detail-grid">

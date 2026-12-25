@@ -5,7 +5,7 @@ const ADMIN_TOKEN_KEY = 'campusfind_admin_token';
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 10000,
+  timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -40,13 +40,15 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  if (config.data instanceof FormData) {
+    delete config.headers['Content-Type'];
+  }
   return config;
 });
 
 export function extractErrorMessage(err) {
   if (err.response?.data?.message) return err.response.data.message;
   if (err.code === 'ECONNABORTED') return 'Request timed out. Please try again.';
-  // Vite dev proxy returns HTTP 500 with an empty string body when backend port 5000 is down
   if (!err.response || (err.response.status >= 500 && !err.response.data?.message)) {
     return import.meta.env.DEV
       ? 'Backend server is offline (port 5000). Start the backend server and set MONGODB_URI in server/.env.'
@@ -88,6 +90,41 @@ export async function updateItemStatus(id, status) {
 export async function deleteItem(id) {
   const { data } = await api.delete(`/items/${id}`);
   return data;
+}
+
+export async function exportReportsExcel(type = 'all') {
+  const response = await api.get('/items/export', {
+    params: { type },
+    responseType: 'blob',
+  });
+
+  const disposition = response.headers['content-disposition'] || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const fallbackName =
+    type === 'Lost'
+      ? 'CampusFind_Lost_Reports.xlsx'
+      : type === 'Found'
+        ? 'CampusFind_Found_Reports.xlsx'
+        : 'CampusFind_All_Reports.xlsx';
+  const filename = match?.[1] || fallbackName;
+
+  const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(blobUrl);
+
+  return filename;
+}
+
+export async function fetchItemImageBlobUrl(id) {
+  const response = await api.get(`/items/${id}/image`, {
+    responseType: 'blob',
+  });
+  return window.URL.createObjectURL(response.data);
 }
 
 export async function loginAdmin(credentials) {
