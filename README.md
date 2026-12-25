@@ -197,6 +197,34 @@ npm run build
 
 ---
 
+## Cloud Deployment (Vercel + Render + MongoDB Atlas)
+
+### 1. Database — MongoDB Atlas
+- Ensure your cluster is active and **Network Access** allows your Render service (or `0.0.0.0/0` for free-tier dynamic IPs).
+
+### 2. Backend — Render (Free Web Service)
+- Create a **New Web Service** connected to this GitHub repository.
+- **Root Directory:** `server`
+- **Build Command:** `npm install`
+- **Start Command:** `npm start`
+- **Environment Variables:**
+  - `NODE_ENV` = `production`
+  - `MONGODB_URI` = your Atlas connection string
+  - `CLIENT_URL` = your Vercel production URL (e.g. `https://campusfind-kct.vercel.app`)
+  - `JWT_SECRET` = strong random string
+  - `ADMIN_EMAIL` = your admin email
+  - `ADMIN_PASSWORD` = strong admin password
+
+### 3. Frontend — Vercel (Free Hobby Project)
+- Import this GitHub repository in Vercel.
+- **Root Directory:** `client`
+- **Framework Preset:** `Vite` (`npm run build`, output `dist`)
+- **Environment Variable:**
+  - `VITE_API_URL` = `https://<your-render-service>.onrender.com/api`
+- `client/vercel.json` is already included so React Router sub-routes (`/browse`, `/admin`, etc.) work on refresh.
+
+---
+
 ## Troubleshooting
 
 - **`Backend server is offline (port 5000)`**: Start the backend with `cd server && npm run dev`.
