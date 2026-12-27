@@ -158,14 +158,28 @@ test('GET /api/health returns 200 OK with database connection state', async () =
   assert.ok(['disconnected', 'connected', 'connecting', 'disconnecting'].includes(body.database.status));
 });
 
-test('CORS rejects disallowed origins with 403', async () => {
-  const res = await fetch(`${baseUrl}/api/health`, {
+test('CORS rejects disallowed origins with 403 and handles OPTIONS preflight', async () => {
+  const badRes = await fetch(`${baseUrl}/api/health`, {
     headers: { Origin: 'https://malicious.example.com' },
   });
-  const body = await res.json();
+  const badBody = await badRes.json();
 
-  assert.equal(res.status, 403);
-  assert.equal(body.success, false);
+  assert.equal(badRes.status, 403);
+  assert.equal(badBody.success, false);
+
+  const preflightRes = await fetch(`${baseUrl}/api/items`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'http://127.0.0.1:5173',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'Content-Type, Authorization',
+    },
+  });
+  assert.equal(preflightRes.status, 204);
+  assert.equal(
+    preflightRes.headers.get('access-control-allow-origin'),
+    'http://127.0.0.1:5173'
+  );
 });
 
 test('GET /api/items/:id rejects invalid ObjectId with 400', async () => {
