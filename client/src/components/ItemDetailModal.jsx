@@ -47,14 +47,23 @@ export default function ItemDetailModal({
   useEffect(() => {
     let active = true;
     let createdUrl = '';
+    const controller = new AbortController();
 
     async function loadImage() {
       setImageUrl('');
-      if (!item?.hasImage) return;
+      if (!item?.hasImage) {
+        setLoadingImage(false);
+        return;
+      }
       setLoadingImage(true);
       try {
-        createdUrl = await fetchItemImageBlobUrl(item._id);
-        if (active) setImageUrl(createdUrl);
+        createdUrl = await fetchItemImageBlobUrl(item._id, { signal: controller.signal });
+        if (active) {
+          setImageUrl(createdUrl);
+        } else {
+          URL.revokeObjectURL(createdUrl);
+          createdUrl = '';
+        }
       } catch {
         if (active) setImageUrl('');
       } finally {
@@ -65,6 +74,7 @@ export default function ItemDetailModal({
     loadImage();
     return () => {
       active = false;
+      controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [item]);

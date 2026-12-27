@@ -65,8 +65,8 @@ export function extractErrorMessage(err) {
   return 'Something went wrong. Please try again.';
 }
 
-export async function fetchPublicItems(params = {}) {
-  const { data } = await api.get('/items/public', { params });
+export async function fetchPublicItems(params = {}, { signal } = {}) {
+  const { data } = await api.get('/items/public', { params, signal });
   return data;
 }
 
@@ -74,18 +74,18 @@ export function getPublicItemImageUrl(id) {
   return `${API_BASE_URL}/items/public/${id}/image`;
 }
 
-export async function fetchItems(params = {}) {
-  const { data } = await api.get('/items', { params });
+export async function fetchItems(params = {}, { signal } = {}) {
+  const { data } = await api.get('/items', { params, signal });
   return data;
 }
 
-export async function fetchItemStats() {
-  const { data } = await api.get('/items/stats');
+export async function fetchItemStats({ signal } = {}) {
+  const { data } = await api.get('/items/stats', { signal });
   return data;
 }
 
-export async function fetchItemById(id) {
-  const { data } = await api.get(`/items/${id}`);
+export async function fetchItemById(id, { signal } = {}) {
+  const { data } = await api.get(`/items/${id}`, { signal });
   return data;
 }
 
@@ -151,9 +151,10 @@ export async function exportReportsExcel(type = 'all') {
   return filename;
 }
 
-export async function fetchItemImageBlobUrl(id) {
+export async function fetchItemImageBlobUrl(id, { signal } = {}) {
   const response = await api.get(`/items/${id}/image`, {
     responseType: 'blob',
+    signal,
   });
   return window.URL.createObjectURL(response.data);
 }
@@ -163,8 +164,8 @@ export async function loginAdmin(credentials) {
   return data;
 }
 
-export async function verifyAdminSession() {
-  const { data } = await api.get('/admin/me');
+export async function verifyAdminSession({ signal } = {}) {
+  const { data } = await api.get('/admin/me', { signal });
   return data;
 }
 

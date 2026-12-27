@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ClipboardList,
@@ -49,28 +49,35 @@ export default function HomePage() {
   const [itemToDelete, setItemToDelete] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const dashboardRequestRef = useRef(null);
 
   const loadDashboard = useCallback(async () => {
+    dashboardRequestRef.current?.abort();
+    const controller = new AbortController();
+    dashboardRequestRef.current = controller;
     setLoading(true);
     setError('');
     try {
       const [statsRes, itemsRes] = await Promise.all([
-        fetchItemStats(),
+        fetchItemStats({ signal: controller.signal }),
         isAdmin
-          ? fetchItems({ sort: 'latest', limit: 6 })
-          : fetchPublicItems({ sort: 'latest', limit: 6 }),
+          ? fetchItems({ sort: 'latest', limit: 6 }, { signal: controller.signal })
+          : fetchPublicItems({ sort: 'latest', limit: 6 }, { signal: controller.signal }),
       ]);
-      setStats(statsRes.data);
-      setRecentItems(itemsRes.data);
+      if (!controller.signal.aborted) {
+        setStats(statsRes.data);
+        setRecentItems(itemsRes.data);
+      }
     } catch (err) {
-      setError(extractErrorMessage(err));
+      if (!controller.signal.aborted) setError(extractErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [isAdmin]);
 
   useEffect(() => {
     loadDashboard();
+    return () => dashboardRequestRef.current?.abort();
   }, [loadDashboard]);
 
   const handleToggleStatus = async (item) => {

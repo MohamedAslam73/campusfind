@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -74,6 +74,7 @@ export default function AdminDashboardPage() {
   const [retryingId, setRetryingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [exportingType, setExportingType] = useState('');
+  const dashboardRequestRef = useRef(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -83,7 +84,10 @@ export default function AdminDashboardPage() {
   }, [searchInput]);
 
   const loadData = useCallback(async () => {
+    dashboardRequestRef.current?.abort();
     if (!isAdmin) return;
+    const controller = new AbortController();
+    dashboardRequestRef.current = controller;
     setLoading(true);
     setError('');
     try {
@@ -94,20 +98,23 @@ export default function AdminDashboardPage() {
       if (statusFilter) params.status = statusFilter;
 
       const [statsRes, itemsRes] = await Promise.all([
-        fetchItemStats(),
-        fetchItems(params),
+        fetchItemStats({ signal: controller.signal }),
+        fetchItems(params, { signal: controller.signal }),
       ]);
-      setStats(statsRes.data);
-      setItems(itemsRes.data);
+      if (!controller.signal.aborted) {
+        setStats(statsRes.data);
+        setItems(itemsRes.data);
+      }
     } catch (err) {
-      setError(extractErrorMessage(err));
+      if (!controller.signal.aborted) setError(extractErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [isAdmin, debouncedSearch, typeFilter, categoryFilter, statusFilter, sortOrder]);
 
   useEffect(() => {
     loadData();
+    return () => dashboardRequestRef.current?.abort();
   }, [loadData]);
 
   if (checkingAuth) {

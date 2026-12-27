@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -48,6 +48,7 @@ export default function BrowsePage() {
   const [itemToDelete, setItemToDelete] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const itemsRequestRef = useRef(null);
 
   // Sync filters when user navigates via Home stat cards (?type=Lost / ?type=Found / ?status=Returned)
   useEffect(() => {
@@ -63,7 +64,10 @@ export default function BrowsePage() {
   }, [searchInput]);
 
   const loadItems = useCallback(async () => {
+    itemsRequestRef.current?.abort();
     if (checkingAuth) return;
+    const controller = new AbortController();
+    itemsRequestRef.current = controller;
     setLoading(true);
     setError('');
     try {
@@ -73,17 +77,20 @@ export default function BrowsePage() {
       if (categoryFilter) params.category = categoryFilter;
       if (statusFilter) params.status = statusFilter;
 
-      const res = isAdmin ? await fetchItems(params) : await fetchPublicItems(params);
-      setItems(res.data);
+      const res = isAdmin
+        ? await fetchItems(params, { signal: controller.signal })
+        : await fetchPublicItems(params, { signal: controller.signal });
+      if (!controller.signal.aborted) setItems(res.data);
     } catch (err) {
-      setError(extractErrorMessage(err));
+      if (!controller.signal.aborted) setError(extractErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [checkingAuth, isAdmin, debouncedSearch, typeFilter, categoryFilter, statusFilter, sortOrder]);
 
   useEffect(() => {
     loadItems();
+    return () => itemsRequestRef.current?.abort();
   }, [loadItems]);
 
   const handleSelectTypeTab = (nextType) => {

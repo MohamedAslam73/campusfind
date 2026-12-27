@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const ExcelJS = require('exceljs');
 const createApp = require('../src/app');
 const { validateMongoUri } = require('../src/config/db');
+const { errorHandler } = require('../src/middleware/errorHandler');
 const Admin = require('../src/models/Admin');
 const { Item } = require('../src/models/Item');
 const { signAdminToken, getJwtSecret } = require('../src/middleware/adminAuth');
@@ -213,6 +214,115 @@ test('POST /api/items returns 400 with field errors for invalid body', async () 
   assert.ok(body.errors.email);
 });
 
+test('POST /api/items returns a privacy-safe confirmation for a new report', async () => {
+  const originals = {
+    findOne: Item.findOne,
+    create: Item.create,
+    findOneAndUpdate: Item.findOneAndUpdate,
+    findByIdAndUpdate: Item.findByIdAndUpdate,
+  };
+  const originalBrevoApiKey = process.env.BREVO_API_KEY;
+  const originalEmailFrom = process.env.EMAIL_FROM;
+  const itemId = '507f1f77bcf86cd799439011';
+  const idempotencyKey = 'private-test-idempotency-key';
+
+  Item.findOne = () => ({ lean: async () => null });
+  Item.create = async (data) => ({ _id: itemId, ...data });
+  Item.findOneAndUpdate = async () => ({ _id: itemId });
+  Item.findByIdAndUpdate = async () => ({ _id: itemId });
+
+  const payload = {
+    itemName: 'Campus ID Card',
+    type: 'Lost',
+    category: 'ID Card',
+    description: 'Blue ID card lost near the central library.',
+    location: 'Central Library',
+    date: new Date().toISOString().slice(0, 10),
+    studentName: 'PRIVATE STUDENT NAME',
+    rollNo: '22BCS045',
+    department: 'CSE',
+    year: '3rd Year',
+    phone: '9876543210',
+    email: 'private.student@kct.ac.in',
+    idempotencyKey,
+  };
+
+  try {
+    process.env.BREVO_API_KEY = '';
+    process.env.EMAIL_FROM = '';
+
+    const res = await fetch(`${baseUrl}/api/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json();
+    const serializedBody = JSON.stringify(body);
+
+    assert.equal(res.status, 201);
+    assert.equal(body.success, true);
+    assert.equal(body.message, 'Lost item report submitted successfully.');
+    assert.equal(body.data, undefined);
+    assert.equal(body.emailDelivery.status, 'failed');
+    assert.equal(body.emailDelivery.message, 'Report saved successfully, but email delivery failed.');
+    assert.equal(body.emailDelivery.duplicatePrevented, false);
+    assert.ok(!serializedBody.includes(payload.email));
+    assert.ok(!serializedBody.includes(payload.phone));
+    assert.ok(!serializedBody.includes(payload.studentName));
+    assert.ok(!serializedBody.includes(payload.rollNo));
+    assert.ok(!serializedBody.includes(idempotencyKey));
+  } finally {
+    Item.findOne = originals.findOne;
+    Item.create = originals.create;
+    Item.findOneAndUpdate = originals.findOneAndUpdate;
+    Item.findByIdAndUpdate = originals.findByIdAndUpdate;
+    if (originalBrevoApiKey === undefined) delete process.env.BREVO_API_KEY;
+    else process.env.BREVO_API_KEY = originalBrevoApiKey;
+    if (originalEmailFrom === undefined) delete process.env.EMAIL_FROM;
+    else process.env.EMAIL_FROM = originalEmailFrom;
+  }
+});
+
+test('POST /api/items returns a generic response for a duplicate idempotency key', async () => {
+  const originalFindOne = Item.findOne;
+  const idempotencyKey = 'another-students-idempotency-key';
+  const existing = {
+    _id: '507f1f77bcf86cd799439012',
+    type: 'Found',
+    studentName: 'ANOTHER PRIVATE STUDENT',
+    rollNo: '22ECE123',
+    phone: '9876543210',
+    email: 'another.student@kct.ac.in',
+    idempotencyKey,
+    notifications: {
+      submissionReceipt: { status: 'sent' },
+    },
+  };
+  Item.findOne = () => ({ lean: async () => existing });
+
+  try {
+    const res = await fetch(`${baseUrl}/api/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idempotencyKey }),
+    });
+    const body = await res.json();
+
+    assert.equal(res.status, 200);
+    assert.deepEqual(body, {
+      success: true,
+      message: 'Submission already received.',
+    });
+    assert.ok(!JSON.stringify(body).includes(existing.type));
+    assert.ok(!JSON.stringify(body).includes(existing.email));
+    assert.ok(!JSON.stringify(body).includes(existing.phone));
+    assert.ok(!JSON.stringify(body).includes(existing.studentName));
+    assert.ok(!JSON.stringify(body).includes(idempotencyKey));
+  } finally {
+    Item.findOne = originalFindOne;
+  }
+});
+
 test('POST /api/items handles malformed JSON gracefully with 400', async () => {
   const res = await fetch(`${baseUrl}/api/items`, {
     method: 'POST',
@@ -223,6 +333,42 @@ test('POST /api/items handles malformed JSON gracefully with 400', async () => {
 
   assert.equal(res.status, 400);
   assert.equal(body.success, false);
+});
+
+test('POST /api/items returns 413 when the JSON request body exceeds the size limit', async () => {
+  const res = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ details: 'x'.repeat(101 * 1024) }),
+  });
+  const body = await res.json();
+
+  assert.equal(res.status, 413);
+  assert.equal(body.success, false);
+  assert.equal(body.message, 'Request body is too large.');
+});
+
+test('errorHandler preserves a valid HTTP status from middleware errors', () => {
+  let statusCode;
+  let responseBody;
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(body) {
+      responseBody = body;
+      return this;
+    },
+  };
+
+  errorHandler(Object.assign(new Error('Request rate limited.'), { status: 429 }), {}, res, () => {});
+
+  assert.equal(statusCode, 429);
+  assert.deepEqual(responseBody, {
+    success: false,
+    message: 'Request rate limited.',
+  });
 });
 
 test('Unknown route returns 404 JSON response', async () => {

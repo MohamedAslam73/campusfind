@@ -11,6 +11,7 @@ export default function ImagePreviewModal({ item, onClose }) {
   useEffect(() => {
     let active = true;
     let createdUrl = '';
+    const controller = new AbortController();
 
     async function load() {
       if (!item) return;
@@ -19,15 +20,21 @@ export default function ImagePreviewModal({ item, onClose }) {
 
       if (!item.hasImage) {
         setError('No Image Available');
+        setLoading(false);
         return;
       }
 
       setLoading(true);
       try {
-        createdUrl = await fetchItemImageBlobUrl(item._id);
-        if (active) setImageUrl(createdUrl);
+        createdUrl = await fetchItemImageBlobUrl(item._id, { signal: controller.signal });
+        if (active) {
+          setImageUrl(createdUrl);
+        } else {
+          URL.revokeObjectURL(createdUrl);
+          createdUrl = '';
+        }
       } catch (err) {
-        if (active) setError(extractErrorMessage(err));
+        if (active && !controller.signal.aborted) setError(extractErrorMessage(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -36,6 +43,7 @@ export default function ImagePreviewModal({ item, onClose }) {
     load();
     return () => {
       active = false;
+      controller.abort();
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [item]);

@@ -12,23 +12,12 @@ Across KCT's campus — library, academic blocks, canteens, labs, and parking ar
 
 ## Core Features
 
-- **KCT-Branded Responsive UI**: Official KCT logo (preserved in original colours and proportions), deep navy/blue/teal palette, clean white surfaces, smooth hover animations, and mobile-first responsiveness.
-- **Public Student Portal**:
-  - **Home** (`/`): Welcome hero, *Report Lost Item* and *Report Found Item* actions, live MongoDB-aggregated statistics (**Total**, **Lost**, **Found**, **Returned**), and recently reported items feed.
-  - **Report Lost & Found** (`/report-lost`, `/report-found`): Dedicated validated forms capturing Item Name, Category, Description, Campus Location, Date, and complete **Student Contact Details** (Name, Roll No, Department, Year, Contact Phone Number, Email ID).
-  - **Browse Items** (`/browse`): Debounced search (item name, description, location, roll no, department, student name), Lost/Found filter, Category filter, Status filter (`Open` / `Returned`), Latest/Oldest sorting, clickable `tel:` / `mailto:` contact links, and detailed item modal.
-  - **About** (`/about`): Mission, workflow overview, and architecture summary.
-- **Protected Admin Portal** (`/admin/login` & `/admin`):
-  - **MongoDB-backed Admin authentication** using **bcrypt** password hashing and signed **JWT** tokens (`8h` expiry).
-  - Live KPI cards (`Total`, `Open`, `Returned`, `Lost / Found`).
-  - **Export to Excel (`.xlsx`)**: Export All Reports, Export Lost Reports, or Export Found Reports as formatted spreadsheets with bold headers and 12 columns.
-  - **Admin Image Viewer**: View uploaded report images (with enlarged preview modal) or `"No Image Available"` when none was attached.
-  - Management table with search/filters, **View Details**, **Return / Reopen**, **Edit** (`/edit/:id`), and **Delete** (with confirmation modal).
-- **Automatic Email Confirmation & Optional Image Upload**:
-  - Students receive an automatic HTML confirmation email (`CampusFind – Report Submission Confirmation`) via **Resend** after their report is saved in MongoDB (non-blocking if email delivery fails; duplicate emails prevented).
-  - Students can optionally attach a **JPG, JPEG, or PNG** image (max **400 KB**) with live preview, replace, and remove controls.
-- **Student Privacy Model**: Individual reports, uploaded images, and student contact details (name, phone, email) are accessible **only** to authenticated admins.
-- **UX & Error Handling**: Loading states, empty states, toast notifications, centralized Express error handling, CORS protection, and zero hardcoded mock data replacing the database.
+- **Student portal:** Home page with aggregate report statistics, validated Lost and Found forms, and a public browse page with filters and sorting.
+- **Privacy-safe public listings:** Public listing responses include item details such as name, category, location, date, status, and image availability, but exclude student contact fields.
+- **Admin portal:** JWT-protected login and report management, including search, status tracking, report linking, image viewing, notification retry, and Excel export.
+- **Images:** Optional JPG, JPEG, or PNG uploads up to 400 KB. Images are stored in MongoDB and are available through public and admin image routes.
+- **Email:** Optional HTML submission and return notifications through Brevo. Delivery status is recorded and can be retried by an admin.
+- **Validation and errors:** Server-side validation, JSON error responses, CORS configuration, and status codes for common request and database errors.
 
 ---
 
@@ -40,7 +29,7 @@ Across KCT's campus — library, academic blocks, canteens, labs, and parking ar
 | Backend | Node.js (v18+), Express.js 4, Helmet, CORS, Morgan, dotenv |
 | Database | MongoDB (Atlas or Local), Mongoose 8 |
 | Security & Auth | `bcryptjs` (password hashing), `jsonwebtoken` (JWT Bearer auth) |
-| Testing | Node.js built-in test runner (`node --test`) |
+| Testing | Node.js built-in test runner (`node --test`) for the backend |
 
 ---
 
@@ -49,42 +38,45 @@ Across KCT's campus — library, academic blocks, canteens, labs, and parking ar
 ```mermaid
 flowchart LR
   User["Student / Admin (Browser)"] --> React["React.js Frontend (Vite :5173)"]
-  React -->|Axios REST API + JWT| Express["Express.js API (:5000)"]
-  Express --> Middleware["CORS / Helmet / Validation / JWT Auth"]
+  React -->|Axios REST API + JWT for admin requests| Express["Express.js API (:5000)"]
+  Express --> Middleware["CORS / Helmet / Validation / Admin JWT"]
   Middleware --> Controllers["Item & Admin Controllers"]
   Controllers --> Mongoose["Mongoose ODM (Item & Admin Models)"]
   Mongoose --> MongoDB[("MongoDB Atlas / Local")]
+  Controllers -->|Optional email notifications| Brevo["Brevo API"]
 ```
 
 ### Folder Structure
 
 ```text
 ├── client/
-│   ├── public/kct-logo.jpg          # Official KCT logo (unmodified)
+│   ├── public/                      # Static assets, including the KCT logo
 │   ├── src/
-│   │   ├── api/itemApi.js           # Axios instance, JWT interceptor & API helpers
-│   │   ├── components/              # Navbar, Footer, ItemCard, ItemForm, Modals, Loader, EmptyState
-│   │   ├── constants/               # Categories, KCT departments, years, locations
-│   │   ├── context/                 # AuthContext (JWT session) & ToastContext
-│   │   ├── pages/                   # Home, Browse, Report, Edit, About, AdminLogin, AdminDashboard, NotFound
-│   │   ├── App.jsx
+│   │   ├── api/itemApi.js           # Axios client and API helpers
+│   │   ├── components/              # Shared forms, cards, modals, and UI
+│   │   ├── constants/               # Categories, departments, locations, and formatting
+│   │   ├── context/                 # Admin authentication and toast state
+│   │   ├── pages/                   # Home, Browse, Report, Edit, About, and Admin pages
+│   │   ├── App.jsx                  # Routes and application providers
+│   │   ├── main.jsx                 # React entry point
 │   │   └── index.css
 │   ├── .env.example
-│   ├── vite.config.js               # Proxies /api -> http://127.0.0.1:5000
+│   ├── vite.config.js               # Vite server and local API proxy
+│   ├── vercel.json                  # Vercel build and SPA route fallback
 │   └── package.json
 ├── server/
 │   ├── src/
-│   │   ├── config/db.js             # Mongoose connection, URI validation & lifecycle logs
-│   │   ├── controllers/             # itemController.js & adminController.js
-│   │   ├── middleware/              # adminAuth.js (JWT), errorHandler.js, validateObjectId.js
-│   │   ├── models/                  # Item.js & Admin.js (bcrypt hash, hidden passwordHash)
-│   │   ├── routes/                  # itemRoutes.js & adminRoutes.js
-│   │   ├── scripts/seedAdmin.js     # Explicit CLI admin seed/password reset script
-│   │   ├── utils/ensureAdmin.js     # Bootstraps bcrypt-hashed admin on startup if missing
-│   │   ├── validators/              # Server-side payload validation & regex escaping
-│   │   ├── app.js                   # Express app factory
-│   │   └── server.js                # Entry point & graceful shutdown
-│   ├── tests/api.test.js            # Automated validation, JWT, CORS & error tests
+│   │   ├── config/db.js             # MongoDB connection and URI validation
+│   │   ├── controllers/             # Item and admin request handlers
+│   │   ├── middleware/              # Admin auth, uploads, ID checks, and errors
+│   │   ├── models/                  # Admin, item, and item-image schemas
+│   │   ├── routes/                  # Item and admin API routes
+│   │   ├── scripts/seedAdmin.js     # Create or reset the admin account
+│   │   ├── utils/                   # Admin bootstrap, email, and Excel helpers
+│   │   ├── validators/              # Server-side item validation
+│   │   ├── app.js                   # Express app setup
+│   │   └── server.js                # Startup and graceful shutdown
+│   ├── tests/api.test.js            # Backend tests using Node's test runner
 │   ├── .env.example
 │   └── package.json
 ├── .gitignore
@@ -95,81 +87,90 @@ flowchart LR
 
 ## Prerequisites
 
-- **Node.js** v18+ (`node -v`)
+- **Node.js** v18 or later (`node -v`)
 - **npm** (`npm -v`)
-- **MongoDB Atlas** free M0 cluster (recommended) or local MongoDB server
+- A MongoDB Atlas cluster or local MongoDB instance
+- A Brevo account and verified sender address only if email notifications are needed
 
 ---
 
 ## MongoDB Atlas Configuration
 
-1. Create a free account at [MongoDB Atlas](https://www.mongodb.com/atlas) and deploy a free **M0** cluster.
-2. Go to **Database Access → Add New Database User** and create a username & password.
-3. Go to **Network Access → Add IP Address** and add `0.0.0.0/0` (for development/evaluation).
-4. Go to **Cluster → Connect → Drivers → Node.js** and copy the connection string.
-5. Insert `/campusfind` before `?retryWrites=true&w=majority`:
+1. Create a MongoDB Atlas cluster or start a local MongoDB server.
+2. Create a database user with access to the CampusFind database.
+3. Allow database access only from the IP addresses or hosts that need it.
+4. Copy the connection string and include the `campusfind` database name:
    ```text
-   mongodb+srv://<username>:<password>@cluster0.xxxxx.mongodb.net/campusfind?retryWrites=true&w=majority
+   mongodb+srv://<username>:<password>@<cluster-host>/campusfind?retryWrites=true&w=majority
    ```
-   *(If your password contains special characters like `@`, `#`, `:`, URL-encode them, e.g. `@` → `%40`.)*
+   URL-encode special characters in the username or password.
 
 ---
 
 ## Environment Variable Setup
 
 ### Backend (`server/.env`)
-Copy `server/.env.example` to `server/.env`:
-```bash
-cp server/.env.example server/.env
+From the repository root, copy the example file:
+```powershell
+Copy-Item server\.env.example server\.env
 ```
-Variables:
-| Variable | Purpose |
-| :--- | :--- |
-| `PORT` | Backend server port (default `5000`) |
-| `MONGODB_URI` | MongoDB Atlas or local connection string *(required)* |
-| `CLIENT_URL` | Allowed frontend origin(s), comma-separated (CORS) |
-| `JWT_SECRET` | Secret key used to sign admin JWT tokens |
-| `ADMIN_EMAIL` | Admin account email bootstrapped into MongoDB |
-| `ADMIN_PASSWORD` | Admin password (hashed with **bcrypt** before saving to MongoDB) |
-| `BREVO_API_KEY` | Brevo Transactional Email API key (`xkeysib-...`) |
-| `EMAIL_FROM` | Verified Brevo sender email address |
-| `EMAIL_FROM_NAME` | Sender display name (default `CampusFind`) |
-| `NODE_ENV` | `development` or `production` |
 
-> Never commit `server/.env` or credentials to GitHub (already excluded by `.gitignore`).
+Edit `server/.env` with your own values. Do not commit `.env` files or real credentials.
+
+| Variable | Required | Purpose |
+| :--- | :--- | :--- |
+| `MONGODB_URI` | Yes (or `MONGO_URI`) | MongoDB connection string. |
+| `PORT` | No | API port; defaults to `5000`. |
+| `CLIENT_URL` | No | Comma-separated allowed frontend origins. Defaults to local Vite origins. |
+| `JWT_SECRET` | In production | Admin JWT signing secret. Use a strong private value. |
+| `ADMIN_SECRET` | No | Alternative JWT signing secret if `JWT_SECRET` is not set. Prefer `JWT_SECRET`. |
+| `ADMIN_EMAIL` | For initial admin setup | Admin account email. Used with `ADMIN_PASSWORD` to create an account at startup when missing. |
+| `ADMIN_PASSWORD` | For initial admin setup | Initial admin password; stored in MongoDB as a bcrypt hash. |
+| `BREVO_API_KEY` | For email | Brevo API key. |
+| `EMAIL_FROM` | For email | Verified Brevo sender email. |
+| `EMAIL_FROM_NAME` | No | Email sender display name; defaults to `CampusFind`. |
+| `NODE_ENV` | No | Application environment, such as `development` or `production`. |
+
+When `JWT_SECRET` is not set outside production, the application uses a development fallback. Do not use that fallback in production.
 
 ### Frontend (`client/.env` — optional)
-By default, Vite proxies `/api` requests to `http://127.0.0.1:5000`. If deploying separately, copy `client/.env.example` to `client/.env` and set `VITE_API_URL` to your deployed API URL.
+
+| Variable | Required | Purpose |
+| :--- | :--- | :--- |
+| `VITE_API_URL` | No | Backend API base URL. Defaults to `/api`; during local development Vite proxies this path to `http://127.0.0.1:5000`. For a separately hosted frontend, set it to the deployed API URL. |
+
+See `client/.env.example`.
 
 ---
 
 ## Installation & Running
 
-### 1. Start the Backend (`server/`)
+### 1. Start the backend
+
+In a terminal:
 ```bash
 cd server
 npm install
 npm run dev
 ```
-On successful startup you will see:
-- `MongoDB connected successfully: <host>/campusfind`
-- `Admin account created in MongoDB (bcrypt-hashed) for: <ADMIN_EMAIL>` *(first run)*
-- `CampusFind API server running on http://localhost:5000`
-- `Health check: http://localhost:5000/api/health`
 
-To reset or update the admin password from `server/.env` later:
+The API uses port `5000` by default. Check the API and current database connection state at `http://localhost:5000/api/health`.
+
+To create or reset the admin account using the current `server/.env` values:
 ```bash
+cd server
 npm run seed:admin
 ```
 
-### 2. Start the Frontend (`client/`)
+### 2. Start the frontend
+
 In a separate terminal:
 ```bash
 cd client
 npm install
 npm run dev
 ```
-Open `http://127.0.0.1:5173` (or `http://localhost:5173`).
+Open the Vite URL shown in the terminal, usually `http://localhost:5173`.
 
 ---
 
@@ -177,41 +178,64 @@ Open `http://127.0.0.1:5173` (or `http://localhost:5173`).
 
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | Public | Server & MongoDB connection health check |
-| `GET` | `/api/items` | Admin (JWT) | List items (`search`, `type`, `category`, `status`, `sort`, `limit`) |
-| `GET` | `/api/items/export` | Admin (JWT) | Export reports as `.xlsx` (`type=all`, `Lost`, or `Found`) |
-| `GET` | `/api/items/stats` | Public | Aggregated counts (`totalReports`, `lostItems`, `foundItems`, `returnedItems`, `openItems`) |
-| `GET` | `/api/items/:id` | Admin (JWT) | Retrieve a single item report by ObjectId |
-| `GET` | `/api/items/:id/image` | Admin (JWT) | Stream uploaded item image |
-| `POST` | `/api/items` | Public | Create a new Lost or Found report (JSON or `multipart/form-data` with optional image) |
-| `POST` | `/api/admin/login` | Public | Verify bcrypt password against MongoDB & return JWT |
-| `GET` | `/api/admin/me` | Admin (JWT) | Verify active admin JWT session |
-| `PUT` | `/api/items/:id` | Admin (JWT) | Update an existing item report |
-| `PATCH` | `/api/items/:id/status` | Admin (JWT) | Toggle status between `Open` and `Returned` |
-| `DELETE` | `/api/items/:id` | Admin (JWT) | Permanently delete an item report |
+| `GET` | `/api/health` | Public | API and database connection status |
+| `GET` | `/api/items/stats` | Public | Aggregate report counts |
+| `GET` | `/api/items/public` | Public | Privacy-safe item listing |
+| `GET` | `/api/items/public/:id/image` | Public | Image for a public item listing |
+| `POST` | `/api/items` | Public | Submit a report with JSON or multipart form data |
+| `POST` | `/api/admin/login` | Public | Authenticate admin and issue a JWT |
+| `GET` | `/api/admin/me` | Admin JWT | Verify the current admin session |
+| `GET` | `/api/items` | Admin JWT | Search and list full reports |
+| `GET` | `/api/items/export` | Admin JWT | Export reports to Excel |
+| `GET` | `/api/items/:id` | Admin JWT | Read a full report |
+| `GET` | `/api/items/:id/image` | Admin JWT | Read an image through the admin route |
+| `PUT` | `/api/items/:id` | Admin JWT | Edit a report |
+| `PATCH` | `/api/items/:id/status` | Admin JWT | Update report or tracking status |
+| `PATCH` | `/api/items/:id/link` | Admin JWT | Link or unlink Lost and Found reports |
+| `POST` | `/api/items/:id/notifications/retry` | Admin JWT | Retry pending or failed notifications |
+| `DELETE` | `/api/items/:id` | Admin JWT | Delete a report |
 
----
+The public `POST /api/items` response never returns the stored report or student contact details. A new submission returns a confirmation and safe email-delivery information when available. A duplicate idempotency key returns only a generic confirmation, without the existing report type or notification status.
 
 ## Testing
 
-Run backend validation, security, JWT, CORS, and route tests:
+Run the backend tests:
 ```bash
 cd server
 npm test
 ```
 
-Verify the React production build:
+The Node.js test suite covers URI and item validation, admin password hashing, health and CORS behavior, authentication, error responses, privacy-safe submission responses, Excel generation, email helpers, and image-upload checks. It does not connect to a live MongoDB instance.
+
+Build the React frontend for production:
 ```bash
 cd client
 npm run build
 ```
+
+The frontend package does not currently define a separate automated test command.
+
+## Privacy and security
+
+- Public listing responses omit student name, roll number, department, year, phone, and email.
+- Public submission responses return a confirmation rather than the stored report. Duplicate-key responses do not reveal the existing report type or notification status.
+- Full report details and Excel exports require an admin JWT.
+- Images are intentionally available through the public image route. Do not upload images containing information that should remain private.
+- Admin JWTs expire after eight hours and are stored by the browser in local storage.
+
+## Error handling and asynchronous requests
+
+- The Express error handler returns JSON errors and handles malformed JSON (`400`), oversized JSON bodies (`413`), invalid identifiers (`400`), duplicate records (`409`), authentication errors (`401`), and MongoDB connectivity errors (`503`). It also preserves valid HTTP error statuses supplied by middleware.
+- Frontend read requests use Axios `AbortSignal` cancellation. New browse and dashboard loads cancel earlier reads; edit, authentication, and image reads are cancelled when the relevant view or effect is cleaned up.
+- Image object URLs are released when a modal closes, including when an image request finishes after cleanup.
+- Write requests are not cancelled on navigation.
 
 ---
 
 ## Cloud Deployment (Vercel + Render + MongoDB Atlas)
 
 ### 1. Database — MongoDB Atlas
-- Ensure your cluster is active and **Network Access** allows your Render service (or `0.0.0.0/0` for free-tier dynamic IPs).
+- Ensure your cluster is active and **Network Access** allows your Render service to connect. Restrict access to the required hosts where possible.
 
 ### 2. Backend — Render (Free Web Service)
 - Create a **New Web Service** connected to this GitHub repository.
@@ -225,6 +249,7 @@ npm run build
   - `JWT_SECRET` = strong random string
   - `ADMIN_EMAIL` = your admin email
   - `ADMIN_PASSWORD` = strong admin password
+  - `BREVO_API_KEY` and `EMAIL_FROM` if email notifications are required
 
 ### 3. Frontend — Vercel (Free Hobby Project)
 - Import this GitHub repository in Vercel.
@@ -241,41 +266,31 @@ npm run build
 - **`Backend server is offline (port 5000)`**: Start the backend with `cd server && npm run dev`.
 - **`MONGODB_URI in server/.env is still a placeholder`**: Paste your real MongoDB Atlas URI into `server/.env` and restart the backend.
 - **Atlas `Authentication failed`**: Double-check username/password and URL-encode special characters in the password.
-- **Atlas `ServerSelectionError` / timeout**: Whitelist your IP (or `0.0.0.0/0` for dev) under Atlas → **Network Access**.
+- **Atlas `ServerSelectionError` / timeout**: Check that the cluster is running and that the required application host is allowed under Atlas → **Network Access**.
 - **Admin login says invalid credentials**: Confirm `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `server/.env`, then run `npm run seed:admin` in `server/`.
 
 ---
 
-## Screenshots / Demo
+## Demo
 
-> Add 3–4 screenshots of your running app here (Home page, Report Form, Browse Items, Admin Dashboard) or a short video link before submitting.
+Demo screenshots are not currently included.
 
 ---
 
-## AI Development Experience (Code0 VS Code Extension)
+## Improvements verified in the current project
 
-> Fill in 3–5 real development activities where you used the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0), explaining how it helped, what you independently verified, and the final outcome.
-
-1. **Task 1 — [Title]**
-   - **How Code0 helped:** _Describe the task/prompt._
-   - **What I independently verified:** _Describe your checks/tests._
-   - **Outcome:** _Final result._
-
-2. **Task 2 — [Title]**
-   - **How Code0 helped:** _..._
-   - **What I independently verified:** _..._
-   - **Outcome:** _..._
-
-3. **Task 3 — [Title]**
-   - **How Code0 helped:** _..._
-   - **What I independently verified:** _..._
-   - **Outcome:** _..._
+- **Submission privacy:** Public submission responses no longer include the stored report. Duplicate idempotency-key responses are generic and omit report type and email-delivery status.
+- **HTTP errors:** Oversized JSON bodies return `413`; the error handler preserves valid HTTP statuses supplied by middleware.
+- **Stale frontend reads:** Axios read requests are cancelled when superseded or when their view is cleaned up, and late image object URLs are released.
 
 ---
 
 ## Known Limitations
 
-- **Single admin role**: Students can browse and submit reports without accounts; report editing, status updates, and deletion require admin login.
-- **No image uploads yet**: Reports rely on structured text descriptions instead of uploaded item photos.
-- **No automated notifications**: Students contact each other using the clickable phone number or email address shown on reports.
-- **Live MongoDB required**: No dummy/hardcoded data substitutes for the database; `server/.env` must contain a valid `MONGODB_URI` for persistence and end-to-end API operation.
+- There are no student accounts or private student report dashboards, and student identity is not verified.
+- The application supports a single admin role.
+- Public images are accessible by report ID; image contents should not include sensitive information.
+- Item listing endpoints do not provide page-based pagination. Without a `limit`, they can return all matching reports.
+- Submission emails are sent during the API request rather than through a background queue, so a slow provider can delay a response. Admins can retry failed notifications.
+- The admin JWT is stored in browser local storage.
+- The backend test suite does not use a live MongoDB instance, and the frontend has no separate automated test runner configured.

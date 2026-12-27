@@ -15,6 +15,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     async function checkSession() {
       const token = getStoredAdminToken();
       if (!token) {
@@ -22,14 +23,16 @@ export function AuthProvider({ children }) {
         return;
       }
       try {
-        const res = await verifyAdminSession();
+        const res = await verifyAdminSession({ signal: controller.signal });
         if (active) setAdmin(res.data.admin);
       } catch (err) {
-        // Clear token only on auth rejection; leave intact if server is temporarily offline
-        if (err.response?.status === 401 || err.response?.status === 403) {
-          clearStoredAdminToken();
+        if (!controller.signal.aborted) {
+          // Clear token only on auth rejection; leave intact if server is temporarily offline
+          if (err.response?.status === 401 || err.response?.status === 403) {
+            clearStoredAdminToken();
+          }
+          if (active) setAdmin(null);
         }
-        if (active) setAdmin(null);
       } finally {
         if (active) setCheckingAuth(false);
       }
@@ -37,6 +40,7 @@ export function AuthProvider({ children }) {
     checkSession();
     return () => {
       active = false;
+      controller.abort();
     };
   }, []);
 

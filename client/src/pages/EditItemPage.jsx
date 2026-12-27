@@ -21,14 +21,15 @@ export default function EditItemPage() {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     async function load() {
       setLoading(true);
       setError('');
       try {
-        const res = await fetchItemById(id);
+        const res = await fetchItemById(id, { signal: controller.signal });
         if (active) setItem(res.data);
       } catch (err) {
-        if (active) setError(extractErrorMessage(err));
+        if (active && !controller.signal.aborted) setError(extractErrorMessage(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -36,6 +37,7 @@ export default function EditItemPage() {
     load();
     return () => {
       active = false;
+      controller.abort();
     };
   }, [id]);
 

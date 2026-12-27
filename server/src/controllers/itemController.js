@@ -316,14 +316,7 @@ async function createItem(req, res, next) {
       if (existing) {
         return res.status(200).json({
           success: true,
-          message: `${existing.type} item report already submitted.`,
-          data: existing,
-          emailDelivery: {
-            sent: existing.notifications?.submissionReceipt?.status === 'sent',
-            status: existing.notifications?.submissionReceipt?.status || 'pending',
-            duplicatePrevented: true,
-            message: 'Submission receipt already processed for this report.',
-          },
+          message: 'Submission already received.',
         });
       }
     }
@@ -372,13 +365,24 @@ async function createItem(req, res, next) {
         ? await sendFoundItemSubmissionReceipt(item)
         : await sendLostItemSubmissionReceipt(item);
 
-    const savedItem = await Item.findById(item._id).lean();
+    const emailStatus = ['sent', 'failed'].includes(emailDelivery.status)
+      ? emailDelivery.status
+      : 'pending';
 
     return res.status(201).json({
       success: true,
       message: `${item.type} item report submitted successfully.`,
-      data: savedItem || item,
-      emailDelivery,
+      emailDelivery: {
+        sent: emailStatus === 'sent',
+        status: emailStatus,
+        duplicatePrevented: false,
+        message:
+          emailStatus === 'sent'
+            ? 'Confirmation email sent.'
+            : emailStatus === 'failed'
+              ? 'Report saved successfully, but email delivery failed.'
+              : 'Report saved successfully.',
+      },
     });
   } catch (err) {
     return next(err);

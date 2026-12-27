@@ -21,6 +21,13 @@ function errorHandler(err, req, res, next) {
     });
   }
 
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({
+      success: false,
+      message: 'Request body is too large.',
+    });
+  }
+
   if (err.name === 'ValidationError') {
     const errors = {};
     Object.keys(err.errors).forEach((key) => {
@@ -69,7 +76,10 @@ function errorHandler(err, req, res, next) {
     });
   }
 
-  const statusCode = err.statusCode || 500;
+  const errorStatus = [err.statusCode, err.status].find(
+    (status) => Number.isInteger(status) && status >= 400 && status < 600
+  );
+  const statusCode = errorStatus || 500;
   const message =
     statusCode === 500 ? 'Internal server error. Please try again later.' : err.message;
 
