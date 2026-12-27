@@ -6,14 +6,18 @@ const ExcelJS = require('exceljs');
 const createApp = require('../src/app');
 const { validateMongoUri } = require('../src/config/db');
 const Admin = require('../src/models/Admin');
+const { Item } = require('../src/models/Item');
 const { signAdminToken, getJwtSecret } = require('../src/middleware/adminAuth');
 const { buildReportsWorkbookBuffer, getExportFilename } = require('../src/utils/excelExport');
 const {
+  BREVO_API_URL,
   EMAIL_SUBJECTS,
+  getBrevoConfig,
   buildFoundSubmissionContent,
   buildLostSubmissionContent,
   buildLostReturnContent,
   buildFoundReturnContent,
+  dispatchTrackedEmail,
 } = require('../src/utils/emailService');
 const { hasValidImageMagicBytes } = require('../src/middleware/uploadImage');
 const {
@@ -454,4 +458,148 @@ test('Image upload middleware rejects >400KB, unsupported formats, and spoofed m
   spoofForm.append('image', new Blob([Buffer.from('fake-png-content')], { type: 'image/png' }), 'fake.png');
   const spoofRes = await fetch(`${baseUrl}/api/items`, { method: 'POST', body: spoofForm });
   assert.equal(spoofRes.status, 400);
+});
+
+test('getBrevoConfig validates API key and sender email safely', () => {
+  const prevKey = process.env.BREVO_API_KEY;
+  const prevFrom = process.env.EMAIL_FROM;
+  const prevName = process.env.EMAIL_FROM_NAME;
+
+  try {
+    process.env.BREVO_API_KEY = '';
+    process.env.EMAIL_FROM = '';
+    assert.equal(getBrevoConfig().configured, false);
+    assert.match(getBrevoConfig().missingReason, /BREVO_API_KEY/);
+
+    process.env.BREVO_API_KEY = 'xkeysib-test-key';
+    process.env.EMAIL_FROM = 'not-an-email';
+    assert.equal(getBrevoConfig().configured, false);
+    assert.match(getBrevoConfig().missingReason, /EMAIL_FROM/);
+
+    process.env.EMAIL_FROM = 'campusfind@kct.ac.in';
+    process.env.EMAIL_FROM_NAME = 'CampusFind';
+    const cfg = getBrevoConfig();
+    assert.equal(cfg.configured, true);
+    assert.equal(cfg.fromEmail, 'campusfind@kct.ac.in');
+    assert.equal(cfg.fromName, 'CampusFind');
+  } finally {
+    process.env.BREVO_API_KEY = prevKey;
+    process.env.EMAIL_FROM = prevFrom;
+    process.env.EMAIL_FROM_NAME = prevName;
+  }
+});
+
+test('Brevo dispatchTrackedEmail handles success, duplicate prevention, failure, and retry', async () => {
+  const prevKey = process.env.BREVO_API_KEY;
+  const prevFrom = process.env.EMAIL_FROM;
+  const prevName = process.env.EMAIL_FROM_NAME;
+  const origFindOneAndUpdate = Item.findOneAndUpdate;
+  const origFindByIdAndUpdate = Item.findByIdAndUpdate;
+
+  const state = { status: 'pending', error: null };
+  const updates = [];
+  let fetchCalls = 0;
+
+  process.env.BREVO_API_KEY = 'xkeysib-secret-test-key';
+  process.env.EMAIL_FROM = 'noreply@kct.ac.in';
+  process.env.EMAIL_FROM_NAME = 'CampusFind';
+
+  Item.findOneAndUpdate = async (query) => {
+    if (query['notifications.submissionReceipt.status']?.$ne === 'sent' && state.status === 'sent') {
+      return null;
+    }
+    state.status = 'pending';
+    return { _id: query._id };
+  };
+  Item.findByIdAndUpdate = async (_id, update) => {
+    const entry = update.$set['notifications.submissionReceipt'];
+    if (entry) {
+      state.status = entry.status;
+      state.error = entry.error;
+    }
+    updates.push(update.$set);
+    return { _id };
+  };
+
+  const sampleItem = {
+    _id: '507f1f77bcf86cd799439011',
+    studentName: 'Arjun Kumar',
+    email: 'arjun@kct.ac.in',
+    itemName: 'Laptop',
+    location: 'C-Block',
+    createdAt: new Date('2026-12-27T10:00:00Z'),
+  };
+  const content = buildLostSubmissionContent(sampleItem);
+
+  try {
+    // 1. Simulate Brevo failure -> records failed, never exposes API key
+    const failResult = await dispatchTrackedEmail({
+      item: sampleItem,
+      notificationKey: 'submissionReceipt',
+      content,
+      syncLegacyFlags: true,
+      fetchImpl: async (url, opts) => {
+        fetchCalls += 1;
+        assert.equal(url, BREVO_API_URL);
+        assert.equal(opts.headers['api-key'], 'xkeysib-secret-test-key');
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ message: 'Key not found' }),
+        };
+      },
+    });
+    assert.equal(failResult.sent, false);
+    assert.equal(failResult.status, 'failed');
+    assert.equal(state.status, 'failed');
+    assert.ok(!String(state.error).includes('xkeysib-secret-test-key'));
+
+    // 2. Retry succeeds -> records sent
+    const okResult = await dispatchTrackedEmail({
+      item: sampleItem,
+      notificationKey: 'submissionReceipt',
+      content,
+      syncLegacyFlags: true,
+      fetchImpl: async (_url, opts) => {
+        fetchCalls += 1;
+        const payload = JSON.parse(opts.body);
+        assert.equal(payload.sender.email, 'noreply@kct.ac.in');
+        assert.equal(payload.sender.name, 'CampusFind');
+        assert.equal(payload.to[0].email, 'arjun@kct.ac.in');
+        assert.equal(payload.subject, EMAIL_SUBJECTS.LOST_SUBMISSION);
+        assert.ok(payload.htmlContent.includes('Searching'));
+        assert.ok(payload.textContent.includes('Searching'));
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ messageId: '<brevo-msg-123>' }),
+        };
+      },
+    });
+    assert.equal(okResult.sent, true);
+    assert.equal(okResult.status, 'sent');
+    assert.equal(okResult.messageId, '<brevo-msg-123>');
+    assert.equal(state.status, 'sent');
+    assert.equal(fetchCalls, 2);
+
+    // 3. Subsequent retry is blocked -> no duplicate email sent
+    const dupResult = await dispatchTrackedEmail({
+      item: sampleItem,
+      notificationKey: 'submissionReceipt',
+      content,
+      syncLegacyFlags: true,
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        throw new Error('Should not have called Brevo for already-sent notification');
+      },
+    });
+    assert.equal(dupResult.duplicatePrevented, true);
+    assert.equal(fetchCalls, 2);
+  } finally {
+    Item.findOneAndUpdate = origFindOneAndUpdate;
+    Item.findByIdAndUpdate = origFindByIdAndUpdate;
+    process.env.BREVO_API_KEY = prevKey;
+    process.env.EMAIL_FROM = prevFrom;
+    process.env.EMAIL_FROM_NAME = prevName;
+  }
 });

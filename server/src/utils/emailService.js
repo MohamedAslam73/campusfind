@@ -1,5 +1,6 @@
-const nodemailer = require('nodemailer');
 const { Item } = require('../models/Item');
+
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
 const EMAIL_SUBJECTS = {
   FOUND_SUBMISSION: 'CampusFind | Found Item Submission Receipt',
@@ -35,59 +36,25 @@ function formatEmailDate(dateValue) {
   });
 }
 
-function getSmtpConfig() {
-  const host = sanitizeHeaderValue(process.env.SMTP_HOST);
-  const port = Number(process.env.SMTP_PORT || 587);
-  const user = sanitizeHeaderValue(process.env.SMTP_USER);
-  const pass = String(process.env.SMTP_PASS || '').trim();
+function getBrevoConfig() {
+  const apiKey = String(process.env.BREVO_API_KEY || '').trim();
   const fromName = sanitizeHeaderValue(process.env.EMAIL_FROM_NAME || 'CampusFind');
-  const fromEmail = sanitizeHeaderValue(process.env.EMAIL_FROM || user);
+  const fromEmail = sanitizeHeaderValue(process.env.EMAIL_FROM || '');
+
+  const hasValidKey = Boolean(apiKey && !/YOUR_BREVO|change-this/i.test(apiKey));
+  const hasValidSender = SIMPLE_EMAIL_REGEX.test(fromEmail);
 
   return {
-    host,
-    port,
-    secure: port === 465,
-    user,
-    pass,
+    apiKey,
     fromName,
     fromEmail,
-    configured: Boolean(
-      host &&
-        user &&
-        pass &&
-        fromEmail &&
-        !/YOUR_SMTP|change-this/i.test(host) &&
-        !/YOUR_SMTP|change-this/i.test(user) &&
-        !/YOUR_SMTP|change-this/i.test(pass)
-    ),
+    configured: hasValidKey && hasValidSender,
+    missingReason: !hasValidKey
+      ? 'Brevo email service is not configured (set BREVO_API_KEY).'
+      : !hasValidSender
+        ? 'Verified sender email is missing or invalid (set EMAIL_FROM).'
+        : null,
   };
-}
-
-let cachedTransporter = null;
-let cachedConfigKey = '';
-
-function getTransporter() {
-  const cfg = getSmtpConfig();
-  if (!cfg.configured) return null;
-
-  const key = `${cfg.host}:${cfg.port}:${cfg.user}`;
-  if (!cachedTransporter || cachedConfigKey !== key) {
-    cachedTransporter = nodemailer.createTransport({
-      host: cfg.host,
-      port: cfg.port,
-      secure: cfg.secure,
-      auth: {
-        user: cfg.user,
-        pass: cfg.pass,
-      },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
-    });
-    cachedConfigKey = key;
-  }
-
-  return cachedTransporter;
 }
 
 function renderEmailShell({
@@ -448,15 +415,76 @@ function buildFoundReturnContent(foundItem) {
 }
 
 /**
- * Atomic, idempotent email sender using Nodemailer SMTP.
- * - Never sends duplicates if notification.<key>.status is already "sent".
- * - Never throws on SMTP errors; records "failed" status cleanly in MongoDB.
+ * Sends a single transactional email via Brevo's official HTTP API.
+ * Throws a safe, descriptive error (never containing API keys) on non-2xx responses.
+ */
+async function sendViaBrevo({
+  toEmail,
+  toName,
+  subject,
+  html,
+  text,
+  fetchImpl = global.fetch,
+}) {
+  const cfg = getBrevoConfig();
+  if (!cfg.configured) {
+    throw new Error(cfg.missingReason || 'Brevo email service is not configured.');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+
+  try {
+    const response = await fetchImpl(BREVO_API_URL, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': cfg.apiKey,
+      },
+      body: JSON.stringify({
+        sender: {
+          name: cfg.fromName,
+          email: cfg.fromEmail,
+        },
+        to: [
+          {
+            email: toEmail,
+            ...(toName ? { name: sanitizeHeaderValue(toName) } : {}),
+          },
+        ],
+        subject: sanitizeHeaderValue(subject),
+        htmlContent: html,
+        textContent: text,
+      }),
+      signal: controller.signal,
+    });
+
+    const body = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      const apiMessage = body?.message || body?.code || `HTTP ${response.status}`;
+      throw new Error(`Brevo API error (${response.status}): ${apiMessage}`);
+    }
+
+    return {
+      messageId: body?.messageId || null,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Atomic, idempotent email sender using Brevo Transactional Email API.
+ * - Never sends duplicates if notifications.<key>.status is already "sent".
+ * - Never throws on API errors; records "failed" status cleanly in MongoDB.
  */
 async function dispatchTrackedEmail({
   item,
   notificationKey,
   content,
-  mailerClient,
+  fetchImpl,
   syncLegacyFlags = false,
 }) {
   const recipient = sanitizeHeaderValue(item?.email).toLowerCase();
@@ -509,42 +537,14 @@ async function dispatchTrackedEmail({
     };
   }
 
-  const smtp = getSmtpConfig();
-  const transporter = mailerClient || getTransporter();
-
-  if (!transporter) {
-    const reason = 'SMTP email service is not configured (set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS).';
-    await Item.findByIdAndUpdate(item._id, {
-      $set: {
-        [`notifications.${notificationKey}`]: {
-          status: 'failed',
-          sentAt: null,
-          error: reason,
-        },
-        ...(syncLegacyFlags
-          ? {
-              confirmationEmailSent: false,
-              confirmationEmailStatus: 'failed',
-              confirmationEmailError: reason,
-            }
-          : {}),
-      },
-    });
-    return {
-      sent: false,
-      status: 'failed',
-      message: 'Report saved successfully. Email delivery pending (SMTP not configured).',
-    };
-  }
-
   try {
-    const fromHeader = `"${smtp.fromName || 'CampusFind'}" <${smtp.fromEmail || 'no-reply@campusfind.local'}>`;
-    const info = await transporter.sendMail({
-      from: fromHeader,
-      to: recipient,
-      subject: sanitizeHeaderValue(content.subject),
-      text: content.text,
+    const result = await sendViaBrevo({
+      toEmail: recipient,
+      toName: item.studentName,
+      subject: content.subject,
       html: content.html,
+      text: content.text,
+      fetchImpl,
     });
 
     const sentAt = new Date();
@@ -568,12 +568,12 @@ async function dispatchTrackedEmail({
     return {
       sent: true,
       status: 'sent',
-      messageId: info?.messageId || null,
+      messageId: result.messageId,
       message: `Email receipt sent to ${recipient}.`,
     };
   } catch (err) {
-    // Log safe message without exposing SMTP credentials
-    const safeError = String(err?.message || 'SMTP delivery failed').slice(0, 240);
+    // Log safe message without exposing Brevo API keys or credentials
+    const safeError = String(err?.message || 'Brevo delivery failed').slice(0, 240);
     console.error(`[Email Error] Report ${item._id} (${notificationKey}):`, safeError);
 
     await Item.findByIdAndUpdate(item._id, {
@@ -640,12 +640,15 @@ async function sendFoundItemReturnConfirmation(foundItem, options = {}) {
 }
 
 module.exports = {
+  BREVO_API_URL,
   EMAIL_SUBJECTS,
-  getSmtpConfig,
+  getBrevoConfig,
   buildFoundSubmissionContent,
   buildLostSubmissionContent,
   buildLostReturnContent,
   buildFoundReturnContent,
+  sendViaBrevo,
+  dispatchTrackedEmail,
   sendFoundItemSubmissionReceipt,
   sendLostItemSubmissionReceipt,
   sendLostItemReturnReceipt,
