@@ -16,16 +16,28 @@ import {
   Pencil,
   Trash2,
   Image as ImageIcon,
+  MailCheck,
+  RefreshCw,
+  Link2,
 } from 'lucide-react';
-import { formatDate } from '../constants/categories';
+import {
+  formatDate,
+  LOST_TRACKING_STATUSES,
+  FOUND_TRACKING_STATUSES,
+} from '../constants/categories';
 import { fetchItemImageBlobUrl } from '../api/itemApi';
 
 export default function ItemDetailModal({
   item,
+  allItems = [],
   onClose,
   onToggleStatus,
+  onUpdateTracking,
+  onLinkReport,
+  onRetryNotifications,
   onDelete,
   updatingId = null,
+  retryingId = null,
   showAdminActions = true,
   onOpenImagePreview,
 }) {
@@ -62,6 +74,20 @@ export default function ItemDetailModal({
   const isLost = item.type === 'Lost';
   const isReturned = item.status === 'Returned';
   const isBusy = updatingId === item._id;
+  const isRetrying = retryingId === item._id;
+  const trackingOptions = isLost ? LOST_TRACKING_STATUSES : FOUND_TRACKING_STATUSES;
+  const currentTracking =
+    item.trackingStatus || (isReturned ? 'Returned Successfully' : isLost ? 'Searching' : 'Found');
+  const oppositeTypeItems = allItems.filter((candidate) => candidate.type !== item.type);
+  const notif = item.notifications || {};
+  const subStatus = notif.submissionReceipt?.status || item.confirmationEmailStatus || 'pending';
+  const returnKey = isLost ? 'ownerReturnReceipt' : 'finderReturnReceipt';
+  const returnNotifStatus = notif[returnKey]?.status || 'not_applicable';
+  const canRetry =
+    subStatus === 'failed' ||
+    subStatus === 'pending' ||
+    (currentTracking === 'Returned Successfully' &&
+      (returnNotifStatus === 'failed' || returnNotifStatus === 'pending'));
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="detail-title">
@@ -80,7 +106,7 @@ export default function ItemDetailModal({
             {item.type} Item
           </span>
           <span className={`badge ${isReturned ? 'badge-returned' : 'badge-open'}`}>
-            Status: {item.status}
+            {currentTracking}
           </span>
           <span className="item-category-chip">
             <Tag size={13} />
@@ -200,6 +226,78 @@ export default function ItemDetailModal({
             </p>
           </div>
         </div>
+
+        {showAdminActions && (
+          <>
+            <div className="detail-section-label">Tracking, Linked Report &amp; Email Receipts</div>
+            <div className="detail-admin-panel">
+              {onUpdateTracking && (
+                <div className="detail-admin-row">
+                  <label htmlFor="detail-tracking-select">Tracking Status</label>
+                  <select
+                    id="detail-tracking-select"
+                    className="tracking-select"
+                    value={currentTracking}
+                    disabled={isBusy}
+                    onChange={(e) => onUpdateTracking(item, e.target.value)}
+                  >
+                    {trackingOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {onLinkReport && (
+                <div className="detail-admin-row">
+                  <label htmlFor="detail-link-select">
+                    <Link2 size={13} /> Linked {isLost ? 'Found' : 'Lost'} Report
+                  </label>
+                  <select
+                    id="detail-link-select"
+                    className="tracking-select"
+                    value={item.linkedItemId || ''}
+                    disabled={isBusy}
+                    onChange={(e) => onLinkReport(item, e.target.value || null)}
+                  >
+                    <option value="">None (Not Linked)</option>
+                    {oppositeTypeItems.map((candidate) => (
+                      <option key={candidate._id} value={candidate._id}>
+                        {candidate.itemName} ({candidate.rollNo || candidate.studentName})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="notif-status-row">
+                <span className={`notif-pill notif-${subStatus}`}>
+                  <MailCheck size={13} />
+                  Submission Receipt: {subStatus}
+                </span>
+                {returnNotifStatus !== 'not_applicable' && (
+                  <span className={`notif-pill notif-${returnNotifStatus}`}>
+                    <MailCheck size={13} />
+                    {isLost ? 'Return Receipt' : 'Return Confirmation'}: {returnNotifStatus}
+                  </span>
+                )}
+                {canRetry && onRetryNotifications && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={isRetrying}
+                    onClick={() => onRetryNotifications(item)}
+                  >
+                    <RefreshCw size={13} />
+                    {isRetrying ? 'Retrying...' : 'Retry Notification'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         {showAdminActions && (
           <div className="detail-actions">

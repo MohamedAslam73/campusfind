@@ -11,6 +11,8 @@ const {
   createItem,
   updateItem,
   updateItemStatus,
+  linkRelatedReport,
+  retryItemNotifications,
   deleteItem,
 } = require('../controllers/itemController');
 
@@ -28,8 +30,11 @@ router
   .get(requireAdmin, getAllItems)
   .post(optionalImageUpload, createItem);
 
-// Admin-only single report operations & image access
+// Admin-only single report operations, tracking, notifications & image access
 router.get('/:id/image', validateObjectId, requireAdmin, getItemImage);
+router.post('/:id/notifications/retry', validateObjectId, requireAdmin, retryItemNotifications);
+router.patch('/:id/status', validateObjectId, requireAdmin, updateItemStatus);
+router.patch('/:id/link', validateObjectId, requireAdmin, linkRelatedReport);
 
 router
   .route('/:id')
@@ -37,7 +42,5 @@ router
   .get(getItemById)
   .put(updateItem)
   .delete(deleteItem);
-
-router.patch('/:id/status', validateObjectId, requireAdmin, updateItemStatus);
 
 module.exports = router;

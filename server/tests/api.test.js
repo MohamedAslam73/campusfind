@@ -8,7 +8,13 @@ const { validateMongoUri } = require('../src/config/db');
 const Admin = require('../src/models/Admin');
 const { signAdminToken, getJwtSecret } = require('../src/middleware/adminAuth');
 const { buildReportsWorkbookBuffer, getExportFilename } = require('../src/utils/excelExport');
-const { EMAIL_SUBJECT, buildConfirmationEmailHtml } = require('../src/utils/emailService');
+const {
+  EMAIL_SUBJECTS,
+  buildFoundSubmissionContent,
+  buildLostSubmissionContent,
+  buildLostReturnContent,
+  buildFoundReturnContent,
+} = require('../src/utils/emailService');
 const { hasValidImageMagicBytes } = require('../src/middleware/uploadImage');
 const {
   validateItemPayload,
@@ -285,6 +291,18 @@ test('Protected admin routes reject unauthenticated requests with 401', async ()
 
   const imgRes = await fetch(`${baseUrl}/api/items/${sampleId}/image`);
   assert.equal(imgRes.status, 401);
+
+  const linkRes = await fetch(`${baseUrl}/api/items/${sampleId}/link`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ linkedItemId: null }),
+  });
+  assert.equal(linkRes.status, 401);
+
+  const retryRes = await fetch(`${baseUrl}/api/items/${sampleId}/notifications/retry`, {
+    method: 'POST',
+  });
+  assert.equal(retryRes.status, 401);
 });
 
 test('Excel export generates valid .xlsx buffer with exact 12 bold headers and rows', async () => {
@@ -335,22 +353,66 @@ test('Excel export generates valid .xlsx buffer with exact 12 bold headers and r
   assert.equal(ws.getRow(2).getCell(6).value, 'Blue Wallet');
 });
 
-test('Confirmation email HTML includes required fields, message, signature, and escapes HTML', () => {
-  assert.equal(EMAIL_SUBJECT, 'CampusFind – Report Submission Confirmation');
-  const html = buildConfirmationEmailHtml({
-    _id: '507f1f77bcf86cd799439011',
-    studentName: 'Arjun <script>alert(1)</script>',
-    itemName: 'HP Charger',
-    type: 'Lost',
-    createdAt: new Date('2026-12-25T10:00:00Z'),
-  });
+test('Found & Lost submission email templates include exact subjects, status, and HTML escaping', () => {
+  assert.equal(EMAIL_SUBJECTS.FOUND_SUBMISSION, 'CampusFind | Found Item Submission Receipt');
+  assert.equal(EMAIL_SUBJECTS.LOST_SUBMISSION, 'CampusFind | Lost Item Submission Receipt');
 
-  assert.ok(html.includes('507f1f77bcf86cd799439011'));
-  assert.ok(html.includes('HP Charger'));
-  assert.ok(html.includes('Pending'));
-  assert.ok(html.includes('Kumaraguru College of Technology'));
-  assert.ok(html.includes('CampusFind Team'));
-  assert.ok(!html.includes('<script>alert(1)</script>'));
+  const found = buildFoundSubmissionContent({
+    _id: '507f1f77bcf86cd799439011',
+    studentName: 'Karthik <script>alert(1)</script>',
+    itemName: 'Silver Keys',
+    location: 'Central Library',
+    createdAt: new Date('2026-12-27T10:00:00Z'),
+  });
+  assert.ok(found.html.includes('Found – Awaiting Admin Handover'));
+  assert.ok(found.html.includes('CampusFind Admin Office'));
+  assert.ok(found.text.includes('Found – Awaiting Admin Handover'));
+  assert.ok(!found.html.includes('<script>alert(1)</script>'));
+
+  const lost = buildLostSubmissionContent({
+    _id: '507f1f77bcf86cd799439012',
+    studentName: 'Arjun',
+    itemName: 'HP Charger',
+    location: 'C-Block',
+    createdAt: new Date('2026-12-27T10:00:00Z'),
+  });
+  assert.ok(lost.html.includes('Searching'));
+  assert.ok(lost.text.includes('Searching'));
+  assert.ok(!lost.text.includes('Returned Successfully'));
+});
+
+test('Return email templates include Returned Successfully and protect owner privacy', () => {
+  assert.equal(
+    EMAIL_SUBJECTS.OWNER_RETURN,
+    'CampusFind | Your Lost Item Has Been Successfully Returned'
+  );
+  assert.equal(
+    EMAIL_SUBJECTS.FINDER_RETURN,
+    'CampusFind | The Item You Reported Has Been Successfully Returned'
+  );
+
+  const ownerMail = buildLostReturnContent({
+    _id: '507f1f77bcf86cd799439012',
+    studentName: 'Arjun Kumar',
+    itemName: 'HP Charger',
+    location: 'C-Block',
+    returnedAt: new Date('2026-12-27T12:00:00Z'),
+  });
+  assert.ok(ownerMail.html.includes('Returned Successfully'));
+  assert.ok(ownerMail.text.includes('Arjun Kumar'));
+
+  const finderMail = buildFoundReturnContent({
+    _id: '507f1f77bcf86cd799439011',
+    studentName: 'Divya S',
+    itemName: 'HP Charger',
+    location: 'C-Block',
+    returnedAt: new Date('2026-12-27T12:00:00Z'),
+  });
+  assert.ok(finderMail.html.includes('Returned Successfully'));
+  assert.ok(finderMail.text.includes('Divya S'));
+  // Privacy check: finder email must never contain owner's name or private info
+  assert.ok(!finderMail.html.includes('Arjun Kumar'));
+  assert.ok(!finderMail.text.includes('Arjun Kumar'));
 });
 
 test('Image upload middleware rejects >400KB, unsupported formats, and spoofed magic bytes', async () => {

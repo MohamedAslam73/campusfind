@@ -1,12 +1,75 @@
-const { Item, CATEGORIES, ITEM_TYPES, ITEM_STATUSES } = require('../models/Item');
+const mongoose = require('mongoose');
+const {
+  Item,
+  CATEGORIES,
+  ITEM_TYPES,
+  ITEM_STATUSES,
+  TRACKING_STATUSES,
+} = require('../models/Item');
 const ItemImage = require('../models/ItemImage');
 const { validateItemPayload, escapeRegex } = require('../validators/itemValidator');
-const { sendReportConfirmationEmail } = require('../utils/emailService');
+const {
+  sendFoundItemSubmissionReceipt,
+  sendLostItemSubmissionReceipt,
+  sendLostItemReturnReceipt,
+  sendFoundItemReturnConfirmation,
+} = require('../utils/emailService');
 const { buildReportsWorkbookBuffer, getExportFilename } = require('../utils/excelExport');
 
 /**
+ * Resolves and executes the return email workflow for a confirmed return.
+ * Sends separate personalized emails to:
+ * 1. The Lost Item owner (if Lost item exists)
+ * 2. The linked Found Item reporter (if linked Found item exists, zero owner PII)
+ */
+async function triggerReturnNotifications(primaryItem) {
+  const results = {};
+  let lostItem = null;
+  let foundItem = null;
+
+  if (primaryItem.type === 'Lost') {
+    lostItem = primaryItem;
+    if (primaryItem.linkedItemId) {
+      const linked = await Item.findById(primaryItem.linkedItemId);
+      if (linked && linked.type === 'Found') {
+        foundItem = linked;
+      }
+    }
+  } else if (primaryItem.type === 'Found') {
+    foundItem = primaryItem;
+    if (primaryItem.linkedItemId) {
+      const linked = await Item.findById(primaryItem.linkedItemId);
+      if (linked && linked.type === 'Lost') {
+        lostItem = linked;
+      }
+    }
+  }
+
+  // Sync linked report to Returned Successfully if both are linked
+  if (lostItem && foundItem) {
+    const partnerId =
+      String(primaryItem._id) === String(lostItem._id) ? foundItem._id : lostItem._id;
+    await Item.findByIdAndUpdate(partnerId, {
+      $set: {
+        status: 'Returned',
+        trackingStatus: 'Returned Successfully',
+        returnedAt: primaryItem.returnedAt || new Date(),
+      },
+    });
+  }
+
+  if (lostItem) {
+    results.ownerReturnReceipt = await sendLostItemReturnReceipt(lostItem);
+  }
+  if (foundItem) {
+    results.finderReturnReceipt = await sendFoundItemReturnConfirmation(foundItem);
+  }
+
+  return results;
+}
+
+/**
  * GET /api/items (Admin only)
- * Supports query params: search, type, category, status, sort (latest | oldest), limit
  */
 async function getAllItems(req, res, next) {
   try {
@@ -110,7 +173,6 @@ async function getItemStats(req, res, next) {
 
 /**
  * GET /api/items/export?type=all|Lost|Found (Admin only)
- * Exports matching reports as a formatted Excel (.xlsx) spreadsheet.
  */
 async function exportReports(req, res, next) {
   try {
@@ -169,7 +231,6 @@ async function getItemById(req, res, next) {
 
 /**
  * GET /api/items/:id/image (Admin only)
- * Streams the uploaded report image from MongoDB ItemImage collection.
  */
 async function getItemImage(req, res, next) {
   try {
@@ -192,8 +253,7 @@ async function getItemImage(req, res, next) {
 }
 
 /**
- * POST /api/items (Public — accepts JSON or multipart/form-data with optional image)
- * Saves report to MongoDB first, stores optional image, then attempts single confirmation email.
+ * POST /api/items (Public — JSON or multipart/form-data)
  */
 async function createItem(req, res, next) {
   try {
@@ -211,10 +271,10 @@ async function createItem(req, res, next) {
           message: `${existing.type} item report already submitted.`,
           data: existing,
           emailDelivery: {
-            sent: Boolean(existing.confirmationEmailSent),
-            status: existing.confirmationEmailStatus || 'sent',
+            sent: existing.notifications?.submissionReceipt?.status === 'sent',
+            status: existing.notifications?.submissionReceipt?.status || 'pending',
             duplicatePrevented: true,
-            message: 'Confirmation email already processed for this report.',
+            message: 'Submission receipt already processed for this report.',
           },
         });
       }
@@ -230,8 +290,14 @@ async function createItem(req, res, next) {
     }
 
     sanitizedData.status = 'Open';
+    sanitizedData.trackingStatus = sanitizedData.type === 'Found' ? 'Found' : 'Searching';
     sanitizedData.returnedAt = null;
     sanitizedData.hasImage = Boolean(req.file);
+    sanitizedData.notifications = {
+      submissionReceipt: { status: 'pending', sentAt: null, error: null },
+      ownerReturnReceipt: { status: 'not_applicable', sentAt: null, error: null },
+      finderReturnReceipt: { status: 'not_applicable', sentAt: null, error: null },
+    };
     if (idempotencyKey) {
       sanitizedData.idempotencyKey = idempotencyKey;
     }
@@ -253,7 +319,11 @@ async function createItem(req, res, next) {
       }
     }
 
-    const emailDelivery = await sendReportConfirmationEmail(item);
+    const emailDelivery =
+      item.type === 'Found'
+        ? await sendFoundItemSubmissionReceipt(item)
+        : await sendLostItemSubmissionReceipt(item);
+
     const savedItem = await Item.findById(item._id).lean();
 
     return res.status(201).json({
@@ -281,6 +351,15 @@ async function updateItem(req, res, next) {
       });
     }
 
+    if (sanitizedData.status === 'Returned') {
+      sanitizedData.trackingStatus = 'Returned Successfully';
+    } else if (sanitizedData.status === 'Open') {
+      const existing = await Item.findById(req.params.id).lean();
+      if (existing && existing.trackingStatus === 'Returned Successfully') {
+        sanitizedData.trackingStatus = existing.type === 'Found' ? 'Found' : 'Searching';
+      }
+    }
+
     if (Object.keys(sanitizedData).length === 0) {
       return res.status(400).json({
         success: false,
@@ -301,10 +380,18 @@ async function updateItem(req, res, next) {
       });
     }
 
+    let notificationResults = null;
+    if (updated.trackingStatus === 'Returned Successfully') {
+      notificationResults = await triggerReturnNotifications(updated);
+    }
+
+    const refreshed = await Item.findById(updated._id).lean();
+
     return res.status(200).json({
       success: true,
       message: 'Item report updated successfully.',
-      data: updated,
+      data: refreshed || updated,
+      notificationResults,
     });
   } catch (err) {
     return next(err);
@@ -313,14 +400,53 @@ async function updateItem(req, res, next) {
 
 /**
  * PATCH /api/items/:id/status (Admin only)
+ * Supports `status` ('Open' | 'Returned') and/or `trackingStatus` (TRACKING_STATUSES).
+ * Triggers return receipt emails ONLY when confirmed as Returned Successfully.
  */
 async function updateItemStatus(req, res, next) {
   try {
-    const status = typeof req.body?.status === 'string' ? req.body.status.trim() : '';
-    if (!ITEM_STATUSES.includes(status)) {
+    const rawStatus = typeof req.body?.status === 'string' ? req.body.status.trim() : '';
+    const rawTracking =
+      typeof req.body?.trackingStatus === 'string' ? req.body.trackingStatus.trim() : '';
+
+    const existing = await Item.findById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: 'Item report not found.',
+      });
+    }
+
+    let nextStatus = existing.status;
+    let nextTracking = existing.trackingStatus;
+
+    if (rawTracking) {
+      if (!TRACKING_STATUSES.includes(rawTracking)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid tracking status. Must be one of: ${TRACKING_STATUSES.join(', ')}.`,
+        });
+      }
+      nextTracking = rawTracking;
+      nextStatus = rawTracking === 'Returned Successfully' ? 'Returned' : 'Open';
+    } else if (rawStatus) {
+      if (!ITEM_STATUSES.includes(rawStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Status must be either Open or Returned.',
+        });
+      }
+      nextStatus = rawStatus;
+      nextTracking =
+        rawStatus === 'Returned'
+          ? 'Returned Successfully'
+          : existing.type === 'Found'
+            ? 'Found'
+            : 'Searching';
+    } else {
       return res.status(400).json({
         success: false,
-        message: 'Status must be either Open or Returned.',
+        message: 'Provide status or trackingStatus to update.',
       });
     }
 
@@ -328,27 +454,164 @@ async function updateItemStatus(req, res, next) {
       req.params.id,
       {
         $set: {
-          status,
-          returnedAt: status === 'Returned' ? new Date() : null,
+          status: nextStatus,
+          trackingStatus: nextTracking,
+          returnedAt: nextTracking === 'Returned Successfully' ? new Date() : null,
         },
       },
       { new: true, runValidators: true }
     );
 
-    if (!updated) {
+    let notificationResults = null;
+    if (nextTracking === 'Returned Successfully') {
+      notificationResults = await triggerReturnNotifications(updated);
+    }
+
+    const refreshed = await Item.findById(updated._id).lean();
+
+    return res.status(200).json({
+      success: true,
+      message:
+        nextTracking === 'Returned Successfully'
+          ? 'Item marked as Returned Successfully.'
+          : `Tracking status updated to "${nextTracking}".`,
+      data: refreshed || updated,
+      notificationResults,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * PATCH /api/items/:id/link (Admin only)
+ * Links a Lost item report with a matching Found item report (or unlinks when linkedItemId is null).
+ */
+async function linkRelatedReport(req, res, next) {
+  try {
+    const item = await Item.findById(req.params.id);
+    if (!item) {
       return res.status(404).json({
         success: false,
         message: 'Item report not found.',
       });
     }
 
+    const { linkedItemId } = req.body || {};
+
+    if (!linkedItemId) {
+      if (item.linkedItemId) {
+        await Item.findByIdAndUpdate(item.linkedItemId, { $set: { linkedItemId: null } });
+      }
+      item.linkedItemId = null;
+      await item.save();
+      return res.status(200).json({
+        success: true,
+        message: 'Report link removed.',
+        data: item,
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(linkedItemId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid linkedItemId format.',
+      });
+    }
+
+    if (String(linkedItemId) === String(item._id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'A report cannot be linked to itself.',
+      });
+    }
+
+    const partner = await Item.findById(linkedItemId);
+    if (!partner) {
+      return res.status(404).json({
+        success: false,
+        message: 'Linked report not found.',
+      });
+    }
+
+    if (partner.type === item.type) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot link two ${item.type} reports. Link a Lost report with a Found report.`,
+      });
+    }
+
+    item.linkedItemId = partner._id;
+    partner.linkedItemId = item._id;
+    await Promise.all([item.save(), partner.save()]);
+
     return res.status(200).json({
       success: true,
-      message:
-        status === 'Returned'
-          ? 'Item marked as Returned. Glad it made it back!'
-          : 'Item status reopened.',
-      data: updated,
+      message: `Linked with ${partner.type} report "${partner.itemName}".`,
+      data: item,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/items/:id/notifications/retry (Admin only)
+ * Retries ONLY failed or pending notifications for a report. Never resends sent ones.
+ */
+async function retryItemNotifications(req, res, next) {
+  try {
+    const item = await Item.findById(req.params.id);
+    if (!item) {
+      return res.status(404).json({
+        success: false,
+        message: 'Item report not found.',
+      });
+    }
+
+    const notif = item.notifications || {};
+    const results = {};
+    let attempted = 0;
+
+    const subStatus = notif.submissionReceipt?.status;
+    if (subStatus === 'failed' || subStatus === 'pending') {
+      attempted += 1;
+      results.submissionReceipt =
+        item.type === 'Found'
+          ? await sendFoundItemSubmissionReceipt(item)
+          : await sendLostItemSubmissionReceipt(item);
+    }
+
+    if (item.trackingStatus === 'Returned Successfully') {
+      const ownerStatus = notif.ownerReturnReceipt?.status;
+      if (item.type === 'Lost' && (ownerStatus === 'failed' || ownerStatus === 'pending')) {
+        attempted += 1;
+        results.ownerReturnReceipt = await sendLostItemReturnReceipt(item);
+      }
+
+      const finderStatus = notif.finderReturnReceipt?.status;
+      if (item.type === 'Found' && (finderStatus === 'failed' || finderStatus === 'pending')) {
+        attempted += 1;
+        results.finderReturnReceipt = await sendFoundItemReturnConfirmation(item);
+      }
+    }
+
+    const refreshed = await Item.findById(item._id).lean();
+
+    if (attempted === 0) {
+      return res.status(200).json({
+        success: true,
+        message: 'No pending or failed notifications to retry.',
+        data: refreshed,
+        results,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Notification retry processed.',
+      data: refreshed,
+      results,
     });
   } catch (err) {
     return next(err);
@@ -368,6 +631,9 @@ async function deleteItem(req, res, next) {
       });
     }
 
+    if (deleted.linkedItemId) {
+      await Item.findByIdAndUpdate(deleted.linkedItemId, { $set: { linkedItemId: null } });
+    }
     await ItemImage.deleteOne({ itemId: deleted._id });
 
     return res.status(200).json({
@@ -389,5 +655,7 @@ module.exports = {
   createItem,
   updateItem,
   updateItemStatus,
+  linkRelatedReport,
+  retryItemNotifications,
   deleteItem,
 };

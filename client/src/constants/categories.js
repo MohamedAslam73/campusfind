@@ -11,6 +11,21 @@ export const ITEM_CATEGORIES = [
 export const ITEM_TYPES = ['Lost', 'Found'];
 export const ITEM_STATUSES = ['Open', 'Returned'];
 
+export const LOST_TRACKING_STATUSES = [
+  'Searching',
+  'Found',
+  'Delivered to Admin',
+  'Returned Successfully',
+  'Not Returned',
+];
+
+export const FOUND_TRACKING_STATUSES = [
+  'Found',
+  'Handed Over to Admin',
+  'Returned Successfully',
+  'Not Returned',
+];
+
 export const KCT_DEPARTMENTS = [
   'CSE',
   'IT',

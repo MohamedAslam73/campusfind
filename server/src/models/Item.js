@@ -12,6 +12,16 @@ const CATEGORIES = [
 
 const ITEM_TYPES = ['Lost', 'Found'];
 const ITEM_STATUSES = ['Open', 'Returned'];
+const TRACKING_STATUSES = [
+  'Searching',
+  'Found',
+  'Delivered to Admin',
+  'Handed Over to Admin',
+  'Returned Successfully',
+  'Not Returned',
+];
+
+const NOTIFICATION_STATES = ['pending', 'sent', 'failed', 'not_applicable'];
 
 const DEPARTMENTS = [
   'CSE',
@@ -32,6 +42,25 @@ const DEPARTMENTS = [
 ];
 
 const STUDY_YEARS = ['1st Year', '2nd Year', '3rd Year', '4th Year', 'PG / Other'];
+
+const notificationEntrySchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: NOTIFICATION_STATES,
+      default: 'not_applicable',
+    },
+    sentAt: {
+      type: Date,
+      default: null,
+    },
+    error: {
+      type: String,
+      default: null,
+    },
+  },
+  { _id: false }
+);
 
 const itemSchema = new mongoose.Schema(
   {
@@ -128,6 +157,21 @@ const itemSchema = new mongoose.Schema(
       },
       default: 'Open',
     },
+    trackingStatus: {
+      type: String,
+      enum: {
+        values: TRACKING_STATUSES,
+        message: `Tracking status must be one of: ${TRACKING_STATUSES.join(', ')}`,
+      },
+      default: function defaultTrackingStatus() {
+        return this.type === 'Found' ? 'Found' : 'Searching';
+      },
+    },
+    linkedItemId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Item',
+      default: null,
+    },
     returnedAt: {
       type: Date,
       default: null,
@@ -135,6 +179,20 @@ const itemSchema = new mongoose.Schema(
     hasImage: {
       type: Boolean,
       default: false,
+    },
+    notifications: {
+      submissionReceipt: {
+        type: notificationEntrySchema,
+        default: () => ({ status: 'pending', sentAt: null, error: null }),
+      },
+      ownerReturnReceipt: {
+        type: notificationEntrySchema,
+        default: () => ({ status: 'not_applicable', sentAt: null, error: null }),
+      },
+      finderReturnReceipt: {
+        type: notificationEntrySchema,
+        default: () => ({ status: 'not_applicable', sentAt: null, error: null }),
+      },
     },
     confirmationEmailSent: {
       type: Boolean,
@@ -178,6 +236,8 @@ module.exports = {
   CATEGORIES,
   ITEM_TYPES,
   ITEM_STATUSES,
+  TRACKING_STATUSES,
+  NOTIFICATION_STATES,
   DEPARTMENTS,
   STUDY_YEARS,
 };

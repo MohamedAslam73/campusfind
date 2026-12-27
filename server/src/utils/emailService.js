@@ -1,7 +1,18 @@
-const { Resend } = require('resend');
+const nodemailer = require('nodemailer');
 const { Item } = require('../models/Item');
 
-const EMAIL_SUBJECT = 'CampusFind – Report Submission Confirmation';
+const EMAIL_SUBJECTS = {
+  FOUND_SUBMISSION: 'CampusFind | Found Item Submission Receipt',
+  LOST_SUBMISSION: 'CampusFind | Lost Item Submission Receipt',
+  OWNER_RETURN: 'CampusFind | Your Lost Item Has Been Successfully Returned',
+  FINDER_RETURN: 'CampusFind | The Item You Reported Has Been Successfully Returned',
+};
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function sanitizeHeaderValue(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -24,20 +35,114 @@ function formatEmailDate(dateValue) {
   });
 }
 
-function buildConfirmationEmailHtml(item) {
-  const reportId = escapeHtml(item._id.toString());
-  const studentName = escapeHtml(item.studentName);
-  const itemName = escapeHtml(item.itemName);
-  const reportType = escapeHtml(item.type);
-  const submissionDate = escapeHtml(formatEmailDate(item.createdAt));
-  const reportStatus = 'Pending';
+function getSmtpConfig() {
+  const host = sanitizeHeaderValue(process.env.SMTP_HOST);
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = sanitizeHeaderValue(process.env.SMTP_USER);
+  const pass = String(process.env.SMTP_PASS || '').trim();
+  const fromName = sanitizeHeaderValue(process.env.EMAIL_FROM_NAME || 'CampusFind');
+  const fromEmail = sanitizeHeaderValue(process.env.EMAIL_FROM || user);
+
+  return {
+    host,
+    port,
+    secure: port === 465,
+    user,
+    pass,
+    fromName,
+    fromEmail,
+    configured: Boolean(
+      host &&
+        user &&
+        pass &&
+        fromEmail &&
+        !/YOUR_SMTP|change-this/i.test(host) &&
+        !/YOUR_SMTP|change-this/i.test(user) &&
+        !/YOUR_SMTP|change-this/i.test(pass)
+    ),
+  };
+}
+
+let cachedTransporter = null;
+let cachedConfigKey = '';
+
+function getTransporter() {
+  const cfg = getSmtpConfig();
+  if (!cfg.configured) return null;
+
+  const key = `${cfg.host}:${cfg.port}:${cfg.user}`;
+  if (!cachedTransporter || cachedConfigKey !== key) {
+    cachedTransporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.secure,
+      auth: {
+        user: cfg.user,
+        pass: cfg.pass,
+      },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+    cachedConfigKey = key;
+  }
+
+  return cachedTransporter;
+}
+
+function renderEmailShell({
+  subject,
+  greetingName,
+  introParagraphs,
+  receiptTitle,
+  rows,
+  statusLabel,
+  statusVariant = 'info',
+  sectionTitle,
+  sectionParagraphs,
+}) {
+  const badgeColors =
+    statusVariant === 'success'
+      ? { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0' }
+      : statusVariant === 'warning'
+        ? { bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' }
+        : { bg: '#f0fdfa', text: '#0f766e', border: '#99f6e4' };
+
+  const highlightBoxColors =
+    statusVariant === 'success'
+      ? { bg: '#ecfdf5', border: '#a7f3d0', title: '#065f46' }
+      : { bg: '#eff6ff', border: '#bfdbfe', title: '#1e3a8a' };
+
+  const rowsHtml = rows
+    .map(
+      ({ label, value }, index) => `
+      <tr>
+        <td style="padding:10px 14px;${index < rows.length - 1 ? 'border-bottom:1px solid #e2e8f0;' : ''}font-size:13px;color:#64748b;width:42%;">${escapeHtml(label)}</td>
+        <td style="padding:10px 14px;${index < rows.length - 1 ? 'border-bottom:1px solid #e2e8f0;' : ''}font-size:13px;color:#0f172a;font-weight:600;">${escapeHtml(value)}</td>
+      </tr>`
+    )
+    .join('');
+
+  const introHtml = introParagraphs
+    .map(
+      (p) =>
+        `<p style="margin:0 0 12px;font-size:14px;line-height:1.65;color:#334155;">${escapeHtml(p)}</p>`
+    )
+    .join('');
+
+  const sectionHtml = sectionParagraphs
+    .map(
+      (p) =>
+        `<p style="margin:0 0 10px;font-size:13.5px;line-height:1.6;color:#334155;">${escapeHtml(p)}</p>`
+    )
+    .join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${EMAIL_SUBJECT}</title>
+  <title>${escapeHtml(subject)}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:24px 12px;">
@@ -45,63 +150,62 @@ function buildConfirmationEmailHtml(item) {
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
           <tr>
-            <td style="background-color:#1b243b;padding:24px 28px;text-align:left;">
-              <p style="margin:0;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:#7dd3fc;font-weight:700;">
+            <td style="background-color:#1b243b;padding:22px 28px;">
+              <p style="margin:0;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;color:#7dd3fc;font-weight:700;">
                 Kumaraguru College of Technology
               </p>
-              <h1 style="margin:6px 0 0;font-size:22px;color:#ffffff;font-weight:800;">
-                Campus<span style="color:#38bdf8;">Find</span>
+              <h1 style="margin:6px 0 2px;font-size:22px;color:#ffffff;font-weight:800;">
+                CAMPUS<span style="color:#38bdf8;">FIND</span>
               </h1>
+              <p style="margin:0;font-size:12px;color:#cbd5e1;">
+                Campus Lost &amp; Found Management System
+              </p>
             </td>
           </tr>
+
           <tr>
-            <td style="padding:28px;">
-              <h2 style="margin:0 0 14px;font-size:18px;color:#1b243b;">
-                Report Submission Confirmation
-              </h2>
-              <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#334155;">
-                Dear <strong>${studentName}</strong>,
-              </p>
-              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#334155;">
-                Thank you for submitting your report through CampusFind. Your report has been successfully received and is currently pending review. Our administration team will review your submission and contact you if any further information is required.
+            <td style="padding:26px 28px;">
+              <p style="margin:0 0 14px;font-size:15px;color:#0f172a;">
+                Hello <strong>${escapeHtml(greetingName)}</strong>,
               </p>
 
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:22px;">
+              ${introHtml}
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin:18px 0;">
                 <tr>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;width:40%;">Report ID</td>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:700;">${reportId}</td>
+                  <td colspan="2" style="padding:12px 14px;border-bottom:1px solid #e2e8f0;background-color:#f1f5f9;font-size:12px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#1b243b;">
+                    ${escapeHtml(receiptTitle)}
+                  </td>
                 </tr>
+                ${rowsHtml}
                 <tr>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;">Student Name</td>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;">${studentName}</td>
-                </tr>
-                <tr>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;">Item Name</td>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;">${itemName}</td>
-                </tr>
-                <tr>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;">Report Type</td>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;font-weight:600;">${reportType}</td>
-                </tr>
-                <tr>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;">Submission Date</td>
-                  <td style="padding:12px 16px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;">${submissionDate}</td>
-                </tr>
-                <tr>
-                  <td style="padding:12px 16px;font-size:13px;color:#64748b;">Report Status</td>
-                  <td style="padding:12px 16px;font-size:13px;color:#1d4ed8;font-weight:700;">${reportStatus}</td>
+                  <td style="padding:11px 14px;border-top:1px solid #e2e8f0;font-size:13px;color:#64748b;">Status</td>
+                  <td style="padding:11px 14px;border-top:1px solid #e2e8f0;">
+                    <span style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background-color:${badgeColors.bg};color:${badgeColors.text};border:1px solid ${badgeColors.border};">
+                      ${escapeHtml(statusLabel)}
+                    </span>
+                  </td>
                 </tr>
               </table>
 
+              <div style="background-color:${highlightBoxColors.bg};border:1px solid ${highlightBoxColors.border};border-radius:10px;padding:16px 18px;margin-bottom:20px;">
+                <p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.7px;text-transform:uppercase;color:${highlightBoxColors.title};">
+                  ${escapeHtml(sectionTitle)}
+                </p>
+                ${sectionHtml}
+              </div>
+
               <p style="margin:0;font-size:14px;line-height:1.6;color:#334155;">
-                Kumaraguru College of Technology<br />
-                <strong>CampusFind Team</strong>
+                Best regards,<br />
+                <strong>Team CampusFind</strong><br />
+                <span style="font-size:12.5px;color:#64748b;">Campus Lost &amp; Found Management System</span>
               </p>
             </td>
           </tr>
+
           <tr>
             <td style="background-color:#f8fafc;padding:14px 28px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
-              This is an automated confirmation from CampusFind – KCT Lost &amp; Found Portal.
+              Automated notification from CampusFind – Kumaraguru College of Technology.
             </td>
           </tr>
         </table>
@@ -112,95 +216,438 @@ function buildConfirmationEmailHtml(item) {
 </html>`;
 }
 
+function buildFoundSubmissionContent(item) {
+  const reportId = String(item._id);
+  const submissionDate = formatEmailDate(item.createdAt);
+  const statusLabel = 'Found – Awaiting Admin Handover';
+
+  const introParagraphs = [
+    'Thank you for taking the initiative to report a found item through CampusFind.',
+    'Your Found Item report has been successfully submitted and recorded in our system.',
+  ];
+  const sectionParagraphs = [
+    'Please hand over the found item to the CampusFind Admin Office at your earliest convenience.',
+    'Once the item is physically received by the admin, its tracking status will be updated in your CampusFind dashboard.',
+    'You can monitor the progress of the item through the Found Item Tracking section.',
+    'Thank you for your honesty, responsibility and contribution towards creating a trustworthy campus community.',
+  ];
+
+  const rows = [
+    { label: 'Report ID', value: reportId },
+    { label: 'Item Name', value: item.itemName },
+    { label: 'Found Location', value: item.location },
+    { label: 'Submission Date', value: submissionDate },
+  ];
+
+  const html = renderEmailShell({
+    subject: EMAIL_SUBJECTS.FOUND_SUBMISSION,
+    greetingName: item.studentName,
+    introParagraphs,
+    receiptTitle: 'Report Details',
+    rows,
+    statusLabel,
+    statusVariant: 'info',
+    sectionTitle: 'Next Step',
+    sectionParagraphs,
+  });
+
+  const text = [
+    `Hello ${item.studentName},`,
+    '',
+    ...introParagraphs,
+    '',
+    'Report Details:',
+    `- Report ID: ${reportId}`,
+    `- Item Name: ${item.itemName}`,
+    `- Found Location: ${item.location}`,
+    `- Submission Date: ${submissionDate}`,
+    `- Current Status: ${statusLabel}`,
+    '',
+    'Next Step:',
+    ...sectionParagraphs,
+    '',
+    'Best regards,',
+    'Team CampusFind',
+    'Campus Lost & Found Management System',
+  ].join('\n');
+
+  return { subject: EMAIL_SUBJECTS.FOUND_SUBMISSION, html, text };
+}
+
+function buildLostSubmissionContent(item) {
+  const reportId = String(item._id);
+  const submissionDate = formatEmailDate(item.createdAt);
+  const statusLabel = 'Searching';
+
+  const introParagraphs = [
+    'We understand how important your lost belongings are to you.',
+    'Your Lost Item report has been successfully submitted and registered with CampusFind.',
+  ];
+  const sectionParagraphs = [
+    'Our CampusFind team will review your report and update its status when your item is identified.',
+    'Once the item is found and received by the CampusFind Admin Office, you will be able to track its progress through your dashboard.',
+    'You can check the status of your report in the Lost Item Tracking section.',
+    'Please keep your report reference for future communication and verification.',
+    'We will do our best to help you reconnect with your lost belongings.',
+  ];
+
+  const rows = [
+    { label: 'Report ID', value: reportId },
+    { label: 'Item Name', value: item.itemName },
+    { label: 'Lost Location', value: item.location },
+    { label: 'Submission Date', value: submissionDate },
+  ];
+
+  const html = renderEmailShell({
+    subject: EMAIL_SUBJECTS.LOST_SUBMISSION,
+    greetingName: item.studentName,
+    introParagraphs,
+    receiptTitle: 'Report Details',
+    rows,
+    statusLabel,
+    statusVariant: 'warning',
+    sectionTitle: 'What Happens Next?',
+    sectionParagraphs,
+  });
+
+  const text = [
+    `Hello ${item.studentName},`,
+    '',
+    ...introParagraphs,
+    '',
+    'Report Details:',
+    `- Report ID: ${reportId}`,
+    `- Item Name: ${item.itemName}`,
+    `- Lost Location: ${item.location}`,
+    `- Submission Date: ${submissionDate}`,
+    `- Current Status: ${statusLabel}`,
+    '',
+    'What Happens Next?',
+    ...sectionParagraphs,
+    '',
+    'Best regards,',
+    'Team CampusFind',
+    'Campus Lost & Found Management System',
+  ].join('\n');
+
+  return { subject: EMAIL_SUBJECTS.LOST_SUBMISSION, html, text };
+}
+
+function buildLostReturnContent(ownerItem) {
+  const reportId = String(ownerItem._id);
+  const returnDate = formatEmailDate(ownerItem.returnedAt || Date.now());
+  const statusLabel = 'Returned Successfully';
+
+  const introParagraphs = [
+    'We are happy to inform you that your lost item has been successfully returned through CampusFind.',
+  ];
+  const sectionParagraphs = [
+    'Your item has been handed back to you through the CampusFind Admin Office.',
+    'Thank you for using CampusFind and cooperating with the verification and collection process.',
+    'We are glad that our campus community could help reunite you with your belongings.',
+    'You can view the completed tracking status in your CampusFind dashboard.',
+  ];
+
+  const rows = [
+    { label: 'Report ID', value: reportId },
+    { label: 'Item Name', value: ownerItem.itemName },
+    { label: 'Reported Lost Location', value: ownerItem.location },
+    { label: 'Return Date', value: returnDate },
+  ];
+
+  const html = renderEmailShell({
+    subject: EMAIL_SUBJECTS.OWNER_RETURN,
+    greetingName: ownerItem.studentName,
+    introParagraphs,
+    receiptTitle: 'Return Receipt',
+    rows,
+    statusLabel,
+    statusVariant: 'success',
+    sectionTitle: 'Return Confirmation',
+    sectionParagraphs,
+  });
+
+  const text = [
+    `Hello ${ownerItem.studentName},`,
+    '',
+    ...introParagraphs,
+    '',
+    'Return Receipt:',
+    `- Report ID: ${reportId}`,
+    `- Item Name: ${ownerItem.itemName}`,
+    `- Reported Lost Location: ${ownerItem.location}`,
+    `- Return Date: ${returnDate}`,
+    `- Final Status: ${statusLabel}`,
+    '',
+    ...sectionParagraphs,
+    '',
+    'Best regards,',
+    'Team CampusFind',
+    'Campus Lost & Found Management System',
+  ].join('\n');
+
+  return { subject: EMAIL_SUBJECTS.OWNER_RETURN, html, text };
+}
+
+function buildFoundReturnContent(foundItem) {
+  // Privacy guard: NEVER include owner name, email, phone, rollNo, or private verification details.
+  const reportId = String(foundItem._id);
+  const returnDate = formatEmailDate(foundItem.returnedAt || Date.now());
+  const statusLabel = 'Returned Successfully';
+
+  const introParagraphs = [
+    'We are pleased to inform you that the item you reported through CampusFind has been successfully returned to its rightful owner.',
+  ];
+  const sectionParagraphs = [
+    'Thank you for taking the time to report and hand over the found item to the CampusFind Admin Office.',
+    'Your honesty, responsibility and willingness to help have made a positive difference in our campus community.',
+    'Because of your contribution, another student has been reunited with their belongings.',
+    'You can view the completed item tracking status in your CampusFind dashboard.',
+    'Thank you for making our campus a better and more trustworthy place.',
+  ];
+
+  const rows = [
+    { label: 'Report ID', value: reportId },
+    { label: 'Item Name', value: foundItem.itemName },
+    { label: 'Found Location', value: foundItem.location },
+    { label: 'Return Date', value: returnDate },
+  ];
+
+  const html = renderEmailShell({
+    subject: EMAIL_SUBJECTS.FINDER_RETURN,
+    greetingName: foundItem.studentName,
+    introParagraphs,
+    receiptTitle: 'Item Update',
+    rows,
+    statusLabel,
+    statusVariant: 'success',
+    sectionTitle: 'Thank You',
+    sectionParagraphs,
+  });
+
+  const text = [
+    `Hello ${foundItem.studentName},`,
+    '',
+    ...introParagraphs,
+    '',
+    'Item Update:',
+    `- Report ID: ${reportId}`,
+    `- Item Name: ${foundItem.itemName}`,
+    `- Found Location: ${foundItem.location}`,
+    `- Return Date: ${returnDate}`,
+    `- Final Status: ${statusLabel}`,
+    '',
+    ...sectionParagraphs,
+    '',
+    'Best regards,',
+    'Team CampusFind',
+    'Campus Lost & Found Management System',
+  ].join('\n');
+
+  return { subject: EMAIL_SUBJECTS.FINDER_RETURN, html, text };
+}
+
 /**
- * Sends exactly one confirmation email per report using Resend.
- * Never throws: returns { sent, status, message } and updates DB delivery status.
+ * Atomic, idempotent email sender using Nodemailer SMTP.
+ * - Never sends duplicates if notification.<key>.status is already "sent".
+ * - Never throws on SMTP errors; records "failed" status cleanly in MongoDB.
  */
-async function sendReportConfirmationEmail(item, { mailerClient } = {}) {
-  // Atomic lock: only send if confirmationEmailSent is still false
+async function dispatchTrackedEmail({
+  item,
+  notificationKey,
+  content,
+  mailerClient,
+  syncLegacyFlags = false,
+}) {
+  const recipient = sanitizeHeaderValue(item?.email).toLowerCase();
+  if (!SIMPLE_EMAIL_REGEX.test(recipient)) {
+    const reason = 'Invalid recipient email address.';
+    await Item.findByIdAndUpdate(item._id, {
+      $set: {
+        [`notifications.${notificationKey}`]: {
+          status: 'failed',
+          sentAt: null,
+          error: reason,
+        },
+        ...(syncLegacyFlags
+          ? {
+              confirmationEmailSent: false,
+              confirmationEmailStatus: 'failed',
+              confirmationEmailError: reason,
+            }
+          : {}),
+      },
+    });
+    return {
+      sent: false,
+      status: 'failed',
+      message: 'Report saved, but recipient email address is invalid.',
+    };
+  }
+
+  // Atomic check: only proceed if not already sent
   const claimed = await Item.findOneAndUpdate(
-    { _id: item._id, confirmationEmailSent: false },
-    { $set: { confirmationEmailSent: true } },
+    {
+      _id: item._id,
+      [`notifications.${notificationKey}.status`]: { $ne: 'sent' },
+    },
+    {
+      $set: {
+        [`notifications.${notificationKey}.status`]: 'pending',
+        [`notifications.${notificationKey}.error`]: null,
+      },
+    },
     { new: true }
   );
 
   if (!claimed) {
     return {
-      sent: Boolean(item.confirmationEmailSent),
-      status: item.confirmationEmailStatus || 'sent',
+      sent: true,
+      status: 'sent',
       duplicatePrevented: true,
-      message: 'Confirmation email already processed for this report.',
+      message: 'Notification already sent for this report.',
     };
   }
 
-  const apiKey = (process.env.RESEND_API_KEY || '').trim();
-  const fromAddress = (
-    process.env.EMAIL_FROM || 'CampusFind KCT <onboarding@resend.dev>'
-  ).trim();
+  const smtp = getSmtpConfig();
+  const transporter = mailerClient || getTransporter();
 
-  if (!mailerClient && (!apiKey || /YOUR_RESEND/i.test(apiKey))) {
-    const reason = 'Email service is not configured (RESEND_API_KEY missing).';
+  if (!transporter) {
+    const reason = 'SMTP email service is not configured (set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS).';
     await Item.findByIdAndUpdate(item._id, {
       $set: {
-        confirmationEmailSent: false,
-        confirmationEmailStatus: 'skipped',
-        confirmationEmailError: reason,
+        [`notifications.${notificationKey}`]: {
+          status: 'failed',
+          sentAt: null,
+          error: reason,
+        },
+        ...(syncLegacyFlags
+          ? {
+              confirmationEmailSent: false,
+              confirmationEmailStatus: 'failed',
+              confirmationEmailError: reason,
+            }
+          : {}),
       },
     });
     return {
       sent: false,
-      status: 'skipped',
-      message: 'Report saved, but confirmation email could not be sent right now.',
+      status: 'failed',
+      message: 'Report saved successfully. Email delivery pending (SMTP not configured).',
     };
   }
 
   try {
-    const resend = mailerClient || new Resend(apiKey);
-    const { data, error } = await resend.emails.send({
-      from: fromAddress,
-      to: [item.email],
-      subject: EMAIL_SUBJECT,
-      html: buildConfirmationEmailHtml(item),
+    const fromHeader = `"${smtp.fromName || 'CampusFind'}" <${smtp.fromEmail || 'no-reply@campusfind.local'}>`;
+    const info = await transporter.sendMail({
+      from: fromHeader,
+      to: recipient,
+      subject: sanitizeHeaderValue(content.subject),
+      text: content.text,
+      html: content.html,
     });
 
-    if (error) {
-      throw new Error(error.message || 'Email provider rejected the request.');
-    }
-
+    const sentAt = new Date();
     await Item.findByIdAndUpdate(item._id, {
       $set: {
-        confirmationEmailSent: true,
-        confirmationEmailStatus: 'sent',
-        confirmationEmailError: null,
+        [`notifications.${notificationKey}`]: {
+          status: 'sent',
+          sentAt,
+          error: null,
+        },
+        ...(syncLegacyFlags
+          ? {
+              confirmationEmailSent: true,
+              confirmationEmailStatus: 'sent',
+              confirmationEmailError: null,
+            }
+          : {}),
       },
     });
 
     return {
       sent: true,
       status: 'sent',
-      emailId: data?.id || null,
-      message: `Confirmation email sent to ${item.email}.`,
+      messageId: info?.messageId || null,
+      message: `Email receipt sent to ${recipient}.`,
     };
   } catch (err) {
-    const reason = err?.message || 'Failed to send confirmation email.';
+    // Log safe message without exposing SMTP credentials
+    const safeError = String(err?.message || 'SMTP delivery failed').slice(0, 240);
+    console.error(`[Email Error] Report ${item._id} (${notificationKey}):`, safeError);
+
     await Item.findByIdAndUpdate(item._id, {
       $set: {
-        confirmationEmailSent: false,
-        confirmationEmailStatus: 'failed',
-        confirmationEmailError: reason,
+        [`notifications.${notificationKey}`]: {
+          status: 'failed',
+          sentAt: null,
+          error: safeError,
+        },
+        ...(syncLegacyFlags
+          ? {
+              confirmationEmailSent: false,
+              confirmationEmailStatus: 'failed',
+              confirmationEmailError: safeError,
+            }
+          : {}),
       },
     });
-    console.error(`[Email Error] Report ${item._id}:`, reason);
+
     return {
       sent: false,
       status: 'failed',
-      message: 'Report saved, but confirmation email delivery failed.',
+      message: 'Report saved successfully, but email delivery failed.',
     };
   }
 }
 
+async function sendFoundItemSubmissionReceipt(item, options = {}) {
+  return dispatchTrackedEmail({
+    item,
+    notificationKey: 'submissionReceipt',
+    content: buildFoundSubmissionContent(item),
+    syncLegacyFlags: true,
+    ...options,
+  });
+}
+
+async function sendLostItemSubmissionReceipt(item, options = {}) {
+  return dispatchTrackedEmail({
+    item,
+    notificationKey: 'submissionReceipt',
+    content: buildLostSubmissionContent(item),
+    syncLegacyFlags: true,
+    ...options,
+  });
+}
+
+async function sendLostItemReturnReceipt(lostItem, options = {}) {
+  return dispatchTrackedEmail({
+    item: lostItem,
+    notificationKey: 'ownerReturnReceipt',
+    content: buildLostReturnContent(lostItem),
+    ...options,
+  });
+}
+
+async function sendFoundItemReturnConfirmation(foundItem, options = {}) {
+  return dispatchTrackedEmail({
+    item: foundItem,
+    notificationKey: 'finderReturnReceipt',
+    content: buildFoundReturnContent(foundItem),
+    ...options,
+  });
+}
+
 module.exports = {
-  EMAIL_SUBJECT,
-  buildConfirmationEmailHtml,
-  sendReportConfirmationEmail,
+  EMAIL_SUBJECTS,
+  getSmtpConfig,
+  buildFoundSubmissionContent,
+  buildLostSubmissionContent,
+  buildLostReturnContent,
+  buildFoundReturnContent,
+  sendFoundItemSubmissionReceipt,
+  sendLostItemSubmissionReceipt,
+  sendLostItemReturnReceipt,
+  sendFoundItemReturnConfirmation,
 };

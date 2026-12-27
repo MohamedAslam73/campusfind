@@ -23,11 +23,18 @@ import {
   fetchItems,
   fetchItemStats,
   updateItemStatus,
+  linkRelatedReport,
+  retryItemNotifications,
   deleteItem,
   exportReportsExcel,
   extractErrorMessage,
 } from '../api/itemApi';
-import { ITEM_CATEGORIES, formatDate } from '../constants/categories';
+import {
+  ITEM_CATEGORIES,
+  formatDate,
+  LOST_TRACKING_STATUSES,
+  FOUND_TRACKING_STATUSES,
+} from '../constants/categories';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import StatCard from '../components/StatCard';
@@ -64,6 +71,7 @@ export default function AdminDashboardPage() {
   const [previewImageItem, setPreviewImageItem] = useState(null);
   const [itemToDelete, setItemToDelete] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
+  const [retryingId, setRetryingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [exportingType, setExportingType] = useState('');
 
@@ -146,6 +154,52 @@ export default function AdminDashboardPage() {
       showToast(extractErrorMessage(err), 'error');
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const handleUpdateTracking = async (item, trackingStatus) => {
+    setUpdatingId(item._id);
+    try {
+      const res = await updateItemStatus(item._id, { trackingStatus });
+      showToast(res.message, 'success');
+      if (selectedItem?._id === item._id) setSelectedItem(res.data);
+      await loadData();
+    } catch (err) {
+      if (err.response?.status === 401) {
+        logout();
+        navigate('/admin/login');
+      }
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleLinkReport = async (item, linkedItemId) => {
+    setUpdatingId(item._id);
+    try {
+      const res = await linkRelatedReport(item._id, linkedItemId);
+      showToast(res.message, 'success');
+      if (selectedItem?._id === item._id) setSelectedItem(res.data);
+      await loadData();
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleRetryNotifications = async (item) => {
+    setRetryingId(item._id);
+    try {
+      const res = await retryItemNotifications(item._id);
+      showToast(res.message, 'info');
+      if (selectedItem?._id === item._id) setSelectedItem(res.data);
+      await loadData();
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -371,7 +425,7 @@ export default function AdminDashboardPage() {
               <thead>
                 <tr>
                   <th>Item</th>
-                  <th>Type / Status</th>
+                  <th>Tracking &amp; Emails</th>
                   <th>Location &amp; Date</th>
                   <th>Student Details</th>
                   <th>Contact</th>
@@ -384,21 +438,68 @@ export default function AdminDashboardPage() {
                   const isLost = item.type === 'Lost';
                   const isReturned = item.status === 'Returned';
                   const isBusy = updatingId === item._id;
+                  const isRetrying = retryingId === item._id;
+                  const trackingOptions = isLost
+                    ? LOST_TRACKING_STATUSES
+                    : FOUND_TRACKING_STATUSES;
+                  const currentTracking =
+                    item.trackingStatus ||
+                    (isReturned ? 'Returned Successfully' : isLost ? 'Searching' : 'Found');
+                  const notif = item.notifications || {};
+                  const subStatus =
+                    notif.submissionReceipt?.status || item.confirmationEmailStatus || 'pending';
+                  const returnKey = isLost ? 'ownerReturnReceipt' : 'finderReturnReceipt';
+                  const returnNotifStatus = notif[returnKey]?.status || 'not_applicable';
+                  const canRetry =
+                    subStatus === 'failed' ||
+                    subStatus === 'pending' ||
+                    (currentTracking === 'Returned Successfully' &&
+                      (returnNotifStatus === 'failed' || returnNotifStatus === 'pending'));
 
                   return (
                     <tr key={item._id}>
                       <td>
                         <div className="table-item-name">{item.itemName}</div>
-                        <div className="table-sub">{item.category}</div>
-                      </td>
-                      <td>
-                        <div className="table-badges">
+                        <div className="table-sub">
                           <span className={`badge ${isLost ? 'badge-lost' : 'badge-found'}`}>
                             {item.type}
+                          </span>{' '}
+                          {item.category}
+                        </div>
+                      </td>
+                      <td>
+                        <select
+                          className="tracking-select"
+                          aria-label={`Tracking status for ${item.itemName}`}
+                          value={currentTracking}
+                          disabled={isBusy}
+                          onChange={(e) => handleUpdateTracking(item, e.target.value)}
+                        >
+                          {trackingOptions.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="notif-list">
+                          <span className={`notif-pill notif-${subStatus}`}>
+                            Receipt: {subStatus}
                           </span>
-                          <span className={`badge ${isReturned ? 'badge-returned' : 'badge-open'}`}>
-                            {item.status}
-                          </span>
+                          {returnNotifStatus !== 'not_applicable' && (
+                            <span className={`notif-pill notif-${returnNotifStatus}`}>
+                              Return: {returnNotifStatus}
+                            </span>
+                          )}
+                          {canRetry && (
+                            <button
+                              type="button"
+                              className="btn-link-retry"
+                              disabled={isRetrying}
+                              onClick={() => handleRetryNotifications(item)}
+                            >
+                              {isRetrying ? 'Retrying...' : 'Retry'}
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td>
@@ -495,11 +596,16 @@ export default function AdminDashboardPage() {
 
       <ItemDetailModal
         item={selectedItem}
+        allItems={items}
         onClose={() => setSelectedItem(null)}
         onToggleStatus={handleToggleStatus}
+        onUpdateTracking={handleUpdateTracking}
+        onLinkReport={handleLinkReport}
+        onRetryNotifications={handleRetryNotifications}
         onDelete={setItemToDelete}
         onOpenImagePreview={(item) => setPreviewImageItem(item)}
         updatingId={updatingId}
+        retryingId={retryingId}
       />
 
       <ImagePreviewModal

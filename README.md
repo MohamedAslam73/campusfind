@@ -131,8 +131,12 @@ Variables:
 | `JWT_SECRET` | Secret key used to sign admin JWT tokens |
 | `ADMIN_EMAIL` | Admin account email bootstrapped into MongoDB |
 | `ADMIN_PASSWORD` | Admin password (hashed with **bcrypt** before saving to MongoDB) |
-| `RESEND_API_KEY` | Resend API key for automatic report confirmation emails *(optional; reports still save if unset)* |
-| `EMAIL_FROM` | Sender address for confirmation emails (e.g. `CampusFind KCT <onboarding@resend.dev>`) |
+| `SMTP_HOST` | SMTP server host for Nodemailer (e.g. `smtp.gmail.com`) |
+| `SMTP_PORT` | SMTP port (`587` for TLS, `465` for SSL) |
+| `SMTP_USER` | SMTP login username / email |
+| `SMTP_PASS` | SMTP password or app password |
+| `EMAIL_FROM` | Sender email address |
+| `EMAIL_FROM_NAME` | Sender display name (default `CampusFind`) |
 | `NODE_ENV` | `development` or `production` |
 
 > Never commit `server/.env` or credentials to GitHub (already excluded by `.gitignore`).

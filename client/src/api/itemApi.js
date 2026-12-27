@@ -82,8 +82,22 @@ export async function updateItem(id, payload) {
   return data;
 }
 
-export async function updateItemStatus(id, status) {
-  const { data } = await api.patch(`/items/${id}/status`, { status });
+export async function updateItemStatus(id, payloadOrStatus) {
+  const body =
+    typeof payloadOrStatus === 'string'
+      ? { status: payloadOrStatus }
+      : payloadOrStatus;
+  const { data } = await api.patch(`/items/${id}/status`, body);
+  return data;
+}
+
+export async function linkRelatedReport(id, linkedItemId) {
+  const { data } = await api.patch(`/items/${id}/link`, { linkedItemId });
+  return data;
+}
+
+export async function retryItemNotifications(id) {
+  const { data } = await api.post(`/items/${id}/notifications/retry`);
   return data;
 }
 
