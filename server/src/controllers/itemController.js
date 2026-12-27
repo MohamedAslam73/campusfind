@@ -69,6 +69,54 @@ async function triggerReturnNotifications(primaryItem) {
 }
 
 /**
+ * GET /api/items/public (Public — privacy-safe! Image availability & location only, ZERO student PII)
+ */
+async function getPublicItems(req, res, next) {
+  try {
+    const { search, type, category, status, sort = 'latest', limit } = req.query;
+    const filter = {};
+
+    if (type && ITEM_TYPES.includes(type)) {
+      filter.type = type;
+    }
+
+    if (category && CATEGORIES.includes(category)) {
+      filter.category = category;
+    }
+
+    if (status && ITEM_STATUSES.includes(status)) {
+      filter.status = status;
+    }
+
+    if (search && String(search).trim()) {
+      const safeRegex = new RegExp(escapeRegex(String(search).trim()), 'i');
+      filter.$or = [{ itemName: safeRegex }, { location: safeRegex }];
+    }
+
+    const sortOption = sort === 'oldest' ? { createdAt: 1 } : { createdAt: -1 };
+    const parsedLimit = Number.parseInt(limit, 10);
+
+    let query = Item.find(filter)
+      .select('_id itemName type category location date status trackingStatus hasImage createdAt')
+      .sort(sortOption);
+
+    if (!Number.isNaN(parsedLimit) && parsedLimit > 0 && parsedLimit <= 100) {
+      query = query.limit(parsedLimit);
+    }
+
+    const items = await query.lean();
+
+    return res.status(200).json({
+      success: true,
+      count: items.length,
+      data: items,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
  * GET /api/items (Admin only)
  */
 async function getAllItems(req, res, next) {
@@ -647,6 +695,7 @@ async function deleteItem(req, res, next) {
 }
 
 module.exports = {
+  getPublicItems,
   getAllItems,
   getItemStats,
   exportReports,

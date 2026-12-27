@@ -11,10 +11,9 @@ import {
   Handshake,
   AlertCircle,
   RefreshCw,
-  ShieldCheck,
-  Lock,
 } from 'lucide-react';
 import {
+  fetchPublicItems,
   fetchItems,
   fetchItemStats,
   updateItemStatus,
@@ -25,6 +24,7 @@ import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import StatCard from '../components/StatCard';
 import ItemCard from '../components/ItemCard';
+import PublicItemCard from '../components/PublicItemCard';
 import ItemDetailModal from '../components/ItemDetailModal';
 import ImagePreviewModal from '../components/ImagePreviewModal';
 import ConfirmModal from '../components/ConfirmModal';
@@ -53,15 +53,14 @@ export default function HomePage() {
     setLoading(true);
     setError('');
     try {
-      const statsRes = await fetchItemStats();
+      const [statsRes, itemsRes] = await Promise.all([
+        fetchItemStats(),
+        isAdmin
+          ? fetchItems({ sort: 'latest', limit: 6 })
+          : fetchPublicItems({ sort: 'latest', limit: 6 }),
+      ]);
       setStats(statsRes.data);
-
-      if (isAdmin) {
-        const itemsRes = await fetchItems({ sort: 'latest', limit: 6 });
-        setRecentItems(itemsRes.data);
-      } else {
-        setRecentItems([]);
-      }
+      setRecentItems(itemsRes.data);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -140,7 +139,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Real-time MongoDB Statistics */}
+      {/* Clickable Real-time MongoDB Statistics */}
       <section className="stats-section">
         <div className="container">
           <div className="stats-grid">
@@ -149,63 +148,65 @@ export default function HomePage() {
               value={loading ? '—' : stats.totalReports}
               icon={ClipboardList}
               variant="navy"
-              hint="All campus submissions"
+              hint="Tap to view all"
+              to="/browse"
             />
             <StatCard
               label="Lost Items"
               value={loading ? '—' : stats.lostItems}
               icon={SearchX}
               variant="rose"
-              hint="Reported missing"
+              hint="Tap to view lost items"
+              to="/browse?type=Lost"
             />
             <StatCard
               label="Found Items"
               value={loading ? '—' : stats.foundItems}
               icon={PackageCheck}
               variant="blue"
-              hint="Waiting to be claimed"
+              hint="Tap to view found items"
+              to="/browse?type=Found"
             />
             <StatCard
               label="Returned Items"
               value={loading ? '—' : stats.returnedItems}
               icon={CheckCircle2}
               variant="teal"
-              hint="Reunited with owners"
+              hint="Tap to view returned"
+              to="/browse?status=Returned"
             />
           </div>
         </div>
       </section>
 
-      {/* Admin-only Recent Reports OR Student Privacy Notice */}
+      {/* Recently Reported Items (Students see image + location + tracking only; Admins see all) */}
       <section className="section">
         <div className="container">
           <div className="section-header">
             <div>
               <span className="section-eyebrow">
-                {isAdmin ? 'Admin Live Feed' : 'Student Privacy Protected'}
+                {isAdmin ? 'Admin Live Feed' : 'Privacy-Protected Live Feed'}
               </span>
-              <h2 className="section-title">
-                {isAdmin ? 'Recently Reported Items' : 'Private Report Review'}
-              </h2>
+              <h2 className="section-title">Recently Reported Items</h2>
               <p className="section-subtitle">
                 {isAdmin
-                  ? 'Latest lost and found submissions fetched directly from the CampusFind database.'
-                  : 'Submitted reports and student contact details are visible only to authenticated KCT admins.'}
+                  ? 'Full report details including student contact information.'
+                  : 'View item photos, locations, and tracking status. Personal details stay private.'}
               </p>
             </div>
-            <Link to={isAdmin ? '/admin' : '/admin/login'} className="btn btn-secondary">
-              {isAdmin ? 'Open Admin Dashboard' : 'Admin Login'}
+            <Link to="/browse" className="btn btn-secondary">
+              View All Items
               <ArrowRight size={16} />
             </Link>
           </div>
 
           {loading ? (
-            <Loader label="Loading campus statistics..." />
+            <Loader label="Loading campus reports..." />
           ) : error ? (
             <div className="error-banner" role="alert">
               <AlertCircle size={20} />
               <div>
-                <strong>Could not load campus statistics</strong>
+                <strong>Could not load campus reports</strong>
                 <p>{error}</p>
               </div>
               <button type="button" className="btn btn-secondary btn-sm" onClick={loadDashboard}>
@@ -213,30 +214,10 @@ export default function HomePage() {
                 Retry
               </button>
             </div>
-          ) : !isAdmin ? (
-            <EmptyState
-              icon={Lock}
-              title="Student Reports Are Private"
-              description="To protect student privacy, individual reports, names, phone numbers, and email addresses are never shown publicly. Submit your report above and our admin team will review it."
-              action={
-                <div className="empty-btn-row">
-                  <Link to="/report-lost" className="btn btn-lost">
-                    Report Lost Item
-                  </Link>
-                  <Link to="/report-found" className="btn btn-found">
-                    Report Found Item
-                  </Link>
-                  <Link to="/admin/login" className="btn btn-secondary">
-                    <ShieldCheck size={16} />
-                    Admin Login
-                  </Link>
-                </div>
-              }
-            />
           ) : recentItems.length === 0 ? (
             <EmptyState
               title="No reports yet"
-              description="No lost or found items have been submitted yet."
+              description="Be the first KCT student to report a lost or found item on CampusFind."
               action={
                 <div className="empty-btn-row">
                   <Link to="/report-lost" className="btn btn-lost">
@@ -250,17 +231,21 @@ export default function HomePage() {
             />
           ) : (
             <div className="items-grid">
-              {recentItems.map((item) => (
-                <ItemCard
-                  key={item._id}
-                  item={item}
-                  onView={setSelectedItem}
-                  showActions={isAdmin}
-                  onToggleStatus={handleToggleStatus}
-                  onDelete={setItemToDelete}
-                  updatingId={updatingId}
-                />
-              ))}
+              {recentItems.map((item) =>
+                isAdmin ? (
+                  <ItemCard
+                    key={item._id}
+                    item={item}
+                    onView={setSelectedItem}
+                    showActions={isAdmin}
+                    onToggleStatus={handleToggleStatus}
+                    onDelete={setItemToDelete}
+                    updatingId={updatingId}
+                  />
+                ) : (
+                  <PublicItemCard key={item._id} item={item} />
+                )
+              )}
             </div>
           )}
         </div>
@@ -295,10 +280,10 @@ export default function HomePage() {
               <div className="step-icon">
                 <Search size={24} />
               </div>
-              <h3>Instant Confirmation</h3>
+              <h3>Track Status Privately</h3>
               <p>
-                Receive an automatic email confirmation with your Report ID while your submission
-                is reviewed privately by the admin team.
+                Browse Lost and Found photos, locations, and live tracking status while personal
+                contact details remain visible only to KCT admins.
               </p>
             </div>
 

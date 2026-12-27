@@ -3,6 +3,7 @@ const validateObjectId = require('../middleware/validateObjectId');
 const { requireAdmin } = require('../middleware/adminAuth');
 const { optionalImageUpload } = require('../middleware/uploadImage');
 const {
+  getPublicItems,
   getAllItems,
   getItemStats,
   exportReports,
@@ -21,10 +22,14 @@ const router = express.Router();
 // Public aggregate statistics only (zero student PII)
 router.get('/stats', getItemStats);
 
+// Public privacy-safe listing & image preview (image + location only; NO name, roll no, phone, email)
+router.get('/public', getPublicItems);
+router.get('/public/:id/image', validateObjectId, getItemImage);
+
 // Admin-only Excel export (declared before /:id)
 router.get('/export', requireAdmin, exportReports);
 
-// Public submission + Admin-only listing (student privacy model)
+// Public submission + Admin-only full listing
 router
   .route('/')
   .get(requireAdmin, getAllItems)

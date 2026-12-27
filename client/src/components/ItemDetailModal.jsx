@@ -295,6 +295,12 @@ export default function ItemDetailModal({
                   </button>
                 )}
               </div>
+              {(notif.submissionReceipt?.error || notif[returnKey]?.error) && (
+                <p className="notif-error-note">
+                  <strong>Email error:</strong>{' '}
+                  {notif.submissionReceipt?.error || notif[returnKey]?.error}
+                </p>
+              )}
             </div>
           </>
         )}

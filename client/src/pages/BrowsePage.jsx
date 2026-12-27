@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Search,
   SlidersHorizontal,
@@ -7,10 +7,9 @@ import {
   AlertCircle,
   RefreshCw,
   Plus,
-  Lock,
-  ShieldCheck,
 } from 'lucide-react';
 import {
+  fetchPublicItems,
   fetchItems,
   updateItemStatus,
   deleteItem,
@@ -20,6 +19,7 @@ import { ITEM_CATEGORIES } from '../constants/categories';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
 import ItemCard from '../components/ItemCard';
+import PublicItemCard from '../components/PublicItemCard';
 import ItemDetailModal from '../components/ItemDetailModal';
 import ImagePreviewModal from '../components/ImagePreviewModal';
 import ConfirmModal from '../components/ConfirmModal';
@@ -29,15 +29,17 @@ import EmptyState from '../components/EmptyState';
 export default function BrowsePage() {
   const { showToast } = useToast();
   const { isAdmin, checkingAuth } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState(() => searchParams.get('type') || '');
   const [categoryFilter, setCategoryFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
   const [sortOrder, setSortOrder] = useState('latest');
 
   const [selectedItem, setSelectedItem] = useState(null);
@@ -45,6 +47,12 @@ export default function BrowsePage() {
   const [itemToDelete, setItemToDelete] = useState(null);
   const [updatingId, setUpdatingId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Sync filters when user navigates via Home stat cards (?type=Lost / ?type=Found / ?status=Returned)
+  useEffect(() => {
+    setTypeFilter(searchParams.get('type') || '');
+    setStatusFilter(searchParams.get('status') || '');
+  }, [searchParams]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -54,7 +62,7 @@ export default function BrowsePage() {
   }, [searchInput]);
 
   const loadItems = useCallback(async () => {
-    if (!isAdmin) return;
+    if (checkingAuth) return;
     setLoading(true);
     setError('');
     try {
@@ -64,18 +72,26 @@ export default function BrowsePage() {
       if (categoryFilter) params.category = categoryFilter;
       if (statusFilter) params.status = statusFilter;
 
-      const res = await fetchItems(params);
+      const res = isAdmin ? await fetchItems(params) : await fetchPublicItems(params);
       setItems(res.data);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, debouncedSearch, typeFilter, categoryFilter, statusFilter, sortOrder]);
+  }, [checkingAuth, isAdmin, debouncedSearch, typeFilter, categoryFilter, statusFilter, sortOrder]);
 
   useEffect(() => {
     loadItems();
   }, [loadItems]);
+
+  const handleSelectTypeTab = (nextType) => {
+    setTypeFilter(nextType);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextType) nextParams.set('type', nextType);
+    else nextParams.delete('type');
+    setSearchParams(nextParams, { replace: true });
+  };
 
   const hasActiveFilters = Boolean(
     searchInput || typeFilter || categoryFilter || statusFilter || sortOrder !== 'latest'
@@ -88,6 +104,7 @@ export default function BrowsePage() {
     setCategoryFilter('');
     setStatusFilter('');
     setSortOrder('latest');
+    setSearchParams({}, { replace: true });
   };
 
   const handleToggleStatus = async (item) => {
@@ -122,17 +139,24 @@ export default function BrowsePage() {
     }
   };
 
+  const pageHeading =
+    typeFilter === 'Lost'
+      ? 'Lost Items'
+      : typeFilter === 'Found'
+        ? 'Found Items'
+        : 'Browse Lost & Found Items';
+
   return (
     <div className="page-wrapper">
       <div className="page-header">
         <div className="container page-header-inner">
           <div>
             <span className="section-eyebrow">KCT Campus Directory</span>
-            <h1 className="page-title">Browse Lost &amp; Found Items</h1>
+            <h1 className="page-title">{pageHeading}</h1>
             <p className="page-subtitle">
               {isAdmin
-                ? 'Search, filter, update, or mark reported campus belongings as returned.'
-                : 'Student reports are protected and accessible only to authenticated KCT admins.'}
+                ? 'Admin view — full item details, student contacts, tracking, and actions.'
+                : 'Public view — item image, location, and tracking status only. Student personal details remain private.'}
             </p>
           </div>
           <div className="page-header-actions">
@@ -149,154 +173,167 @@ export default function BrowsePage() {
       </div>
 
       <div className="container page-content">
-        {checkingAuth ? (
-          <Loader label="Checking access..." />
-        ) : !isAdmin ? (
+        {/* Quick Type Switch Tabs */}
+        <div className="type-tabs" role="tablist" aria-label="Filter items by type">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!typeFilter}
+            className={`type-tab ${!typeFilter ? 'type-tab-active' : ''}`}
+            onClick={() => handleSelectTypeTab('')}
+          >
+            All Reports
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={typeFilter === 'Lost'}
+            className={`type-tab ${typeFilter === 'Lost' ? 'type-tab-lost' : ''}`}
+            onClick={() => handleSelectTypeTab('Lost')}
+          >
+            Lost Items
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={typeFilter === 'Found'}
+            className={`type-tab ${typeFilter === 'Found' ? 'type-tab-found' : ''}`}
+            onClick={() => handleSelectTypeTab('Found')}
+          >
+            Found Items
+          </button>
+        </div>
+
+        <section className="filter-bar" aria-label="Search and filter items">
+          <div className="search-field">
+            <Search size={18} className="search-icon" />
+            <input
+              type="search"
+              placeholder={
+                isAdmin
+                  ? 'Search by item name, location, roll no, or department...'
+                  : 'Search by item name or campus location...'
+              }
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              aria-label="Search items"
+            />
+          </div>
+
+          <div className="filter-controls">
+            <div className="filter-select-wrap">
+              <SlidersHorizontal size={15} />
+              <select
+                value={typeFilter}
+                onChange={(e) => handleSelectTypeTab(e.target.value)}
+                aria-label="Filter by Lost or Found"
+              >
+                <option value="">All Types</option>
+                <option value="Lost">Lost</option>
+                <option value="Found">Found</option>
+              </select>
+            </div>
+
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter by category"
+            >
+              <option value="">All Categories</option>
+              {ITEM_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter by status"
+            >
+              <option value="">All Statuses</option>
+              <option value="Open">Open</option>
+              <option value="Returned">Returned</option>
+            </select>
+
+            <select
+              value={sortOrder}
+              onChange={(e) => setSortOrder(e.target.value)}
+              aria-label="Sort reports"
+            >
+              <option value="latest">Latest First</option>
+              <option value="oldest">Oldest First</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={handleResetFilters}
+              >
+                <RotateCcw size={15} />
+                Reset
+              </button>
+            )}
+          </div>
+        </section>
+
+        {!loading && !error && (
+          <p className="results-count">
+            Showing <strong>{items.length}</strong> {items.length === 1 ? 'report' : 'reports'}
+            {hasActiveFilters ? ' matching your filters' : ''}
+          </p>
+        )}
+
+        {loading || checkingAuth ? (
+          <Loader label="Loading reported items..." />
+        ) : error ? (
+          <div className="error-banner" role="alert">
+            <AlertCircle size={20} />
+            <div>
+              <strong>Unable to load items</strong>
+              <p>{error}</p>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadItems}>
+              <RefreshCw size={15} />
+              Retry
+            </button>
+          </div>
+        ) : items.length === 0 ? (
           <EmptyState
-            icon={Lock}
-            title="Admin Access Required to View Reports"
-            description="To protect student privacy, reported items and student contact details (name, phone number, and email) are restricted to authenticated CampusFind admins."
+            title={hasActiveFilters ? 'No matching items found' : 'No items reported yet'}
+            description={
+              hasActiveFilters
+                ? 'Try clearing your search or adjusting the filters above.'
+                : 'Once students submit Lost or Found reports, they will appear here.'
+            }
             action={
-              <div className="empty-btn-row">
-                <Link to="/admin/login" className="btn btn-primary">
-                  <ShieldCheck size={16} />
-                  Admin Login
-                </Link>
-                <Link to="/report-lost" className="btn btn-lost">
-                  Report Lost Item
-                </Link>
-                <Link to="/report-found" className="btn btn-found">
-                  Report Found Item
-                </Link>
-              </div>
+              hasActiveFilters ? (
+                <button type="button" className="btn btn-primary" onClick={handleResetFilters}>
+                  Clear All Filters
+                </button>
+              ) : null
             }
           />
         ) : (
-          <>
-            <section className="filter-bar" aria-label="Search and filter items">
-              <div className="search-field">
-                <Search size={18} className="search-icon" />
-                <input
-                  type="search"
-                  placeholder="Search by item name, location, roll no, or department..."
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  aria-label="Search items"
+          <div className="items-grid">
+            {items.map((item) =>
+              isAdmin ? (
+                <ItemCard
+                  key={item._id}
+                  item={item}
+                  onView={setSelectedItem}
+                  showActions={isAdmin}
+                  onToggleStatus={handleToggleStatus}
+                  onDelete={setItemToDelete}
+                  updatingId={updatingId}
                 />
-              </div>
-
-              <div className="filter-controls">
-                <div className="filter-select-wrap">
-                  <SlidersHorizontal size={15} />
-                  <select
-                    value={typeFilter}
-                    onChange={(e) => setTypeFilter(e.target.value)}
-                    aria-label="Filter by Lost or Found"
-                  >
-                    <option value="">All Types</option>
-                    <option value="Lost">Lost</option>
-                    <option value="Found">Found</option>
-                  </select>
-                </div>
-
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  aria-label="Filter by category"
-                >
-                  <option value="">All Categories</option>
-                  {ITEM_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  aria-label="Filter by status"
-                >
-                  <option value="">All Statuses</option>
-                  <option value="Open">Open</option>
-                  <option value="Returned">Returned</option>
-                </select>
-
-                <select
-                  value={sortOrder}
-                  onChange={(e) => setSortOrder(e.target.value)}
-                  aria-label="Sort reports"
-                >
-                  <option value="latest">Latest First</option>
-                  <option value="oldest">Oldest First</option>
-                </select>
-
-                {hasActiveFilters && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={handleResetFilters}
-                  >
-                    <RotateCcw size={15} />
-                    Reset
-                  </button>
-                )}
-              </div>
-            </section>
-
-            {!loading && !error && (
-              <p className="results-count">
-                Showing <strong>{items.length}</strong> {items.length === 1 ? 'report' : 'reports'}
-                {hasActiveFilters ? ' matching your filters' : ''}
-              </p>
+              ) : (
+                <PublicItemCard key={item._id} item={item} />
+              )
             )}
-
-            {loading ? (
-              <Loader label="Loading reported items..." />
-            ) : error ? (
-              <div className="error-banner" role="alert">
-                <AlertCircle size={20} />
-                <div>
-                  <strong>Unable to load items</strong>
-                  <p>{error}</p>
-                </div>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={loadItems}>
-                  <RefreshCw size={15} />
-                  Retry
-                </button>
-              </div>
-            ) : items.length === 0 ? (
-              <EmptyState
-                title={hasActiveFilters ? 'No matching items found' : 'No items reported yet'}
-                description={
-                  hasActiveFilters
-                    ? 'Try clearing your search or adjusting the filters above.'
-                    : 'Once students submit Lost or Found reports, they will appear here.'
-                }
-                action={
-                  hasActiveFilters ? (
-                    <button type="button" className="btn btn-primary" onClick={handleResetFilters}>
-                      Clear All Filters
-                    </button>
-                  ) : null
-                }
-              />
-            ) : (
-              <div className="items-grid">
-                {items.map((item) => (
-                  <ItemCard
-                    key={item._id}
-                    item={item}
-                    onView={setSelectedItem}
-                    showActions={isAdmin}
-                    onToggleStatus={handleToggleStatus}
-                    onDelete={setItemToDelete}
-                    updatingId={updatingId}
-                  />
-                ))}
-              </div>
-            )}
-          </>
+          </div>
         )}
       </div>
 

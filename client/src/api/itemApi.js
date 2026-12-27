@@ -65,6 +65,15 @@ export function extractErrorMessage(err) {
   return 'Something went wrong. Please try again.';
 }
 
+export async function fetchPublicItems(params = {}) {
+  const { data } = await api.get('/items/public', { params });
+  return data;
+}
+
+export function getPublicItemImageUrl(id) {
+  return `${API_BASE_URL}/items/public/${id}/image`;
+}
+
 export async function fetchItems(params = {}) {
   const { data } = await api.get('/items', { params });
   return data;
