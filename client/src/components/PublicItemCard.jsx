@@ -1,16 +1,21 @@
-import { MapPin, Calendar, Tag, Image as ImageIcon } from 'lucide-react';
+import { MapPin, Calendar, Tag, Eye, Image as ImageIcon } from 'lucide-react';
 import { formatDate } from '../constants/categories';
 import { getPublicItemImageUrl } from '../api/itemApi';
+import TrackingTimeline from './TrackingTimeline';
 
 /**
  * Privacy-safe card shown to students (public users).
- * Displays ONLY the item image (if uploaded), item name, category, type, location, date & tracking status.
+ * Displays ONLY the item image (if uploaded), item name, category, type, location, date & tracking timeline.
  * NEVER displays student name, roll number, department, year, phone number, or email ID.
  */
-export default function PublicItemCard({ item }) {
+export default function PublicItemCard({ item, onView }) {
   const isLost = item.type === 'Lost';
-  const isReturned = item.status === 'Returned' || item.trackingStatus === 'Returned Successfully';
-  const statusLabel = item.trackingStatus || (isReturned ? 'Returned Successfully' : isLost ? 'Searching' : 'Found');
+  const isReturned =
+    item.status === 'Returned' || item.trackingStatus === 'Returned Successfully';
+  const isNotReturned = item.trackingStatus === 'Not Returned';
+  const statusLabel =
+    item.trackingStatus ||
+    (isReturned ? 'Returned Successfully' : isLost ? 'Searching' : 'Found');
 
   return (
     <article className={`item-card public-item-card ${isReturned ? 'item-card-returned' : ''}`}>
@@ -32,9 +37,17 @@ export default function PublicItemCard({ item }) {
 
       <div className="item-card-header">
         <span className={`badge ${isLost ? 'badge-lost' : 'badge-found'}`}>
-          {item.type}
+          Type: {item.type}
         </span>
-        <span className={`badge ${isReturned ? 'badge-returned' : 'badge-open'}`}>
+        <span
+          className={`badge ${
+            isReturned
+              ? 'badge-returned'
+              : isNotReturned
+                ? 'badge-lost'
+                : 'badge-open'
+          }`}
+        >
           {statusLabel}
         </span>
       </div>
@@ -63,7 +76,29 @@ export default function PublicItemCard({ item }) {
             <dd>{formatDate(item.date)}</dd>
           </div>
         </dl>
+
+        <div className="public-card-timeline">
+          <TrackingTimeline
+            type={item.type}
+            trackingStatus={item.trackingStatus}
+            status={item.status}
+            compact
+          />
+        </div>
       </div>
+
+      {onView && (
+        <div className="item-card-footer">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm public-view-btn"
+            onClick={() => onView(item)}
+          >
+            <Eye size={15} />
+            View Details
+          </button>
+        </div>
+      )}
     </article>
   );
 }

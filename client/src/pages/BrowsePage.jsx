@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import ItemCard from '../components/ItemCard';
 import PublicItemCard from '../components/PublicItemCard';
 import ItemDetailModal from '../components/ItemDetailModal';
+import PublicItemDetailModal from '../components/PublicItemDetailModal';
 import ImagePreviewModal from '../components/ImagePreviewModal';
 import ConfirmModal from '../components/ConfirmModal';
 import Loader from '../components/Loader';
@@ -330,22 +331,29 @@ export default function BrowsePage() {
                   updatingId={updatingId}
                 />
               ) : (
-                <PublicItemCard key={item._id} item={item} />
+                <PublicItemCard key={item._id} item={item} onView={setSelectedItem} />
               )
             )}
           </div>
         )}
       </div>
 
-      <ItemDetailModal
-        item={selectedItem}
-        onClose={() => setSelectedItem(null)}
-        showAdminActions={isAdmin}
-        onToggleStatus={isAdmin ? handleToggleStatus : undefined}
-        onDelete={isAdmin ? setItemToDelete : undefined}
-        onOpenImagePreview={(item) => setPreviewImageItem(item)}
-        updatingId={updatingId}
-      />
+      {isAdmin ? (
+        <ItemDetailModal
+          item={selectedItem}
+          onClose={() => setSelectedItem(null)}
+          showAdminActions
+          onToggleStatus={handleToggleStatus}
+          onDelete={setItemToDelete}
+          onOpenImagePreview={(item) => setPreviewImageItem(item)}
+          updatingId={updatingId}
+        />
+      ) : (
+        <PublicItemDetailModal
+          item={selectedItem}
+          onClose={() => setSelectedItem(null)}
+        />
+      )}
 
       <ImagePreviewModal
         item={previewImageItem}
